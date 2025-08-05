@@ -297,91 +297,82 @@ export class BackupService {
 
   async restoreFromFile(backupPath: string): Promise<{ success: boolean; error?: string }> {
     try {
-      // 1. Ler e validar arquivo ZIP
-      const zipContent = readFileSync(backupPath)
-      const zip = await JSZip.loadAsync(zipContent)
-
-      // 2. Validar metadata
-      const metadataFile = zip.file('metadata.json')
-      if (!metadataFile) {
-        return { success: false, error: 'Arquivo de backup inválido: metadata não encontrado' }
+      // 1. Validar o arquivo de backup primeiro
+      const validation = await this.validateBackup(backupPath)
+      if (!validation.valid) {
+        return { success: false, error: validation.error }
       }
 
-      const metadataContent = await metadataFile.async('string')
-      const metadata: BackupMetadata = JSON.parse(metadataContent)
-      
-      console.log('Backup metadata:', metadata)
+      // 2. Fechar a conexão com o banco de dados para liberar o arquivo
+      database.close()
+      console.log('Database connection closed for restore.')
 
-      // 3. Restaurar banco de dados
+      // 3. Restaurar o arquivo do banco de dados
+      const zipContent = readFileSync(backupPath)
+      const zip = await JSZip.loadAsync(zipContent)
       const dbFile = zip.file('database/mmosinal.db')
+      
       if (dbFile) {
         const dbContent = await dbFile.async('nodebuffer')
         const dbPath = this.getDatabasePath()
+        
+        // Tenta remover o arquivo antigo antes de restaurar
+        if (existsSync(dbPath)) {
+          require('fs').unlinkSync(dbPath)
+        }
+        
         writeFileSync(dbPath, dbContent)
-        console.log('Database restored')
+        console.log('Database file restored.')
+      } else {
+        // Se não houver arquivo de DB no backup, reabre a conexão e falha
+        await database.initialize()
+        return { success: false, error: 'Nenhum arquivo de banco de dados encontrado no backup.' }
       }
 
-      // 4. Restaurar configurações
-      const settingsFile = zip.file('settings/app-settings.json')
-      if (settingsFile) {
-        const settingsContent = await settingsFile.async('string')
-        const settingsPath = join(app.getPath('userData'), 'settings', 'app-settings.json')
-        const settingsDirPath = join(app.getPath('userData'), 'settings')
-        if (!existsSync(settingsDirPath)) {
-          mkdirSync(settingsDirPath, { recursive: true })
-        }
-        writeFileSync(settingsPath, settingsContent)
-        console.log('Settings restored')
-      }
-
-      // 5. Restaurar logs
-      const logsFile = zip.file('logs/execution.log')
-      if (logsFile) {
-        const logsContent = await logsFile.async('string')
-        const logsPath = join(app.getPath('userData'), 'logs', 'execution.log')
-        const logsDirPath = join(app.getPath('userData'), 'logs')
-        if (!existsSync(logsDirPath)) {
-          mkdirSync(logsDirPath, { recursive: true })
-        }
-        writeFileSync(logsPath, logsContent)
-        console.log('Logs restored')
-      }
-
-      // 6. Restaurar arquivos de música
+      // 4. Restaurar arquivos de música
       const musicPath = this.getMusicPath()
-      if (!existsSync(musicPath)) {
-        mkdirSync(musicPath, { recursive: true })
-      }
-      let restoredFileCount = 0
-
-      // Process files sequentially to avoid async issues
-      const musicFiles: Array<{ path: string; file: any }> = []
-      zip.forEach((relativePath: string, file: any) => {
-        if (relativePath.startsWith('music/') && !file.dir) {
-          musicFiles.push({ path: relativePath, file })
+      const musicFiles = zip.folder('music')
+      
+      if (musicFiles) {
+        // Limpa as pastas de música existentes
+        const musicFolders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais']
+        for (const folder of musicFolders) {
+          const folderPath = join(musicPath, folder)
+          if (existsSync(folderPath)) {
+            require('fs').rmSync(folderPath, { recursive: true, force: true })
+            mkdirSync(folderPath, { recursive: true })
+          }
         }
-      })
 
-      for (const { path: relativePath, file } of musicFiles) {
-        const content = await file.async('nodebuffer')
-        const fullPath = join(app.getPath('userData'), relativePath)
-        
-        // Criar diretório se não existir
-        const dirPath = join(fullPath, '..')
-        if (!existsSync(dirPath)) {
-          mkdirSync(dirPath, { recursive: true })
+        // Extrai os novos arquivos
+        for (const relativePath in musicFiles.files) {
+          if (!musicFiles.files[relativePath].dir) {
+            const file = musicFiles.files[relativePath]
+            const content = await file.async('nodebuffer')
+            const fullPath = join(musicPath, relativePath)
+            const dirPath = join(fullPath, '..')
+
+            if (!existsSync(dirPath)) {
+              mkdirSync(dirPath, { recursive: true })
+            }
+            writeFileSync(fullPath, content)
+          }
         }
-        
-        writeFileSync(fullPath, content)
-        restoredFileCount++
+        console.log('Music files restored.')
       }
 
-      console.log(`Backup restored successfully`)
-      console.log(`Files restored: ${restoredFileCount}`)
+      // 5. A aplicação será reiniciada pelo renderer process, que irá recarregar tudo.
+      console.log('Restore process complete. App will now restart.')
 
       return { success: true }
     } catch (error) {
-      console.error('Error restoring backup:', error)
+      console.error('Error restoring from file:', error)
+      // Tenta reabrir a conexão em caso de erro
+      try {
+        await database.initialize()
+      } catch (dbError) {
+        console.error('Failed to reopen database after restore error:', dbError)
+      }
       return { 
         success: false, 
         error: error instanceof Error ? error.message : 'Unknown error' 

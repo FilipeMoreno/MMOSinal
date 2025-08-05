@@ -276,13 +276,17 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
           description: "Backup restaurado com sucesso! O aplicativo será reiniciado.",
           variant: "success",
         })
-        loadBackupList() // Refresh the backup list
+        // Aguarda um pouco para o toast ser visível e depois reinicia
+        setTimeout(() => {
+          window.electronAPI.app.restart()
+        }, 2000)
       } else {
         toast({
           title: "Erro na Restauração",
           description: `Erro ao restaurar backup: ${result.error}`,
           variant: "destructive",
         })
+        setLoading(false)
       }
     } catch (error) {
       toast({
@@ -291,9 +295,10 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
         variant: "destructive",
       })
       console.error('Error restoring backup:', error)
-    } finally {
       setLoading(false)
-      setRestoreDialog({ open: false, backupPath: '', metadata: undefined })
+    } finally {
+      // Não fecha o diálogo aqui se o reinício for bem-sucedido
+      // setRestoreDialog({ open: false, backupPath: '', metadata: undefined })
     }
   }
 

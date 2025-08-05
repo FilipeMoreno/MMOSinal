@@ -130,6 +130,7 @@
     "jszip": "^3.10.1",
     "lucide-react": "^0.535.0",
     "node-cron": "^4.2.1",
+    "ntp-time-sync": "^0.2.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "tailwind-merge": "^3.3.1",

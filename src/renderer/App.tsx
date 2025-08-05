@@ -21,6 +21,7 @@ import BackupPage from './pages/BackupPage'
 import ShortcutConfigPage from './pages/ShortcutConfigPage'
 import AboutPage from './pages/AboutPage'
 import { LicenseScreen } from './pages/LicenseScreen'
+import SetupPage from './pages/SetupPage'
 
 function App() {
   // Initialize renderer-side audio handler
@@ -76,32 +77,41 @@ function App() {
     type: null,
   })
 
+  const [needsSetup, setNeedsSetup] = React.useState(true) // Assume setup is needed until checked
+  const [showLicenseScreenAfterSetup, setShowLicenseScreenAfterSetup] = React.useState(false)
   const [isLicensed, setIsLicensed] = React.useState<boolean>(false)
   const [licenseInfo, setLicenseInfo] = React.useState<any>(null)
   const [trialInfo, setTrialInfo] = React.useState<any>(null)
 
-  // Current time is now handled by useSyncedTime hook
-
-  // Initial license check
+  // Check for first run and license status
   React.useEffect(() => {
-    const checkLicense = async () => {
-      if (!window.electronAPI?.license) return
-      
-      const [status, info, trial] = await Promise.all([
-        window.electronAPI.license.getStatus(),
-        window.electronAPI.license.getInfo(),
-        window.electronAPI.license.getTrialInfo()
-      ])
-      
-      setIsLicensed(status.licensed)
-      setLicenseInfo(info.licenseInfo)
-      setTrialInfo(trial)
+    const checkAppStatus = async () => {
+      if (!window.electronAPI?.settings || !window.electronAPI?.license) return
+      try {
+        const isFirstRun = await window.electronAPI.settings.isFirstRun()
+        setNeedsSetup(isFirstRun)
+
+        if (!isFirstRun) {
+          const [status, info, trial] = await Promise.all([
+            window.electronAPI.license.getStatus(),
+            window.electronAPI.license.getInfo(),
+            window.electronAPI.license.getTrialInfo()
+          ])
+          setIsLicensed(status.licensed)
+          setLicenseInfo(info.licenseInfo)
+          setTrialInfo(trial)
+        }
+      } catch (error) {
+        console.error('Error checking app status:', error)
+        setNeedsSetup(false) // Fallback to main app on error
+      }
     }
-    checkLicense()
+    checkAppStatus()
   }, [])
 
   // Atualiza informações do próximo sinal
   React.useEffect(() => {
+    if (needsSetup) return;
     const updateNextSignal = async () => {
       if (!window.electronAPI?.scheduler) return
 
@@ -122,10 +132,11 @@ function App() {
     }, nextSignal ? 1000 : 30000) // 1s se há próximo sinal, senão 30s
     
     return () => clearInterval(interval)
-  }, [nextSignal ? true : false]) // Simplifica a dependência para evitar loops
+  }, [needsSetup, nextSignal ? true : false]) // Simplifica a dependência para evitar loops
 
   // Monitor audio playback status
   React.useEffect(() => {
+    if (needsSetup) return;
     const updatePlaybackStatus = async () => {
       if (!window.electronAPI?.audio) return
 
@@ -154,11 +165,11 @@ function App() {
     const interval = setInterval(updatePlaybackStatus, 2000)
     
     return () => clearInterval(interval)
-  }, [])
+  }, [needsSetup])
 
   // Listen for schedule events
   React.useEffect(() => {
-    if (!window.electronAPI?.schedule) return
+    if (needsSetup || !window.electronAPI?.schedule) return
 
     const removeScheduleStarted = window.electronAPI.schedule.onScheduleStarted((data: any) => {
       console.log('Schedule started:', data)
@@ -179,7 +190,7 @@ function App() {
       removeScheduleStarted()
       removeScheduleEnded()
     }
-  }, [])
+  }, [needsSetup])
 
   // Initialize theme from settings
   React.useEffect(() => {
@@ -567,6 +578,41 @@ Esta versão representa um sistema de atualização completamente refeito e prof
     setIsLicensed(false)
   }
 
+  const handleStart = async () => {
+    if (!window.electronAPI?.settings) return
+    await window.electronAPI.settings.setFirstRunDone()
+    setNeedsSetup(false)
+    setShowLicenseScreenAfterSetup(true) // Show license screen next
+  }
+
+  const handleRestore = async () => {
+    if (!window.electronAPI?.settings) return
+    await window.electronAPI.settings.setFirstRunDone()
+    setNeedsSetup(false)
+    setCurrentPage('backup') // Go to backup page
+  }
+
+  const handleLicenseActivated = async () => {
+    if (!window.electronAPI?.license) return
+    const [status, info, trial] = await Promise.all([
+      window.electronAPI.license.getStatus(),
+      window.electronAPI.license.getInfo(),
+      window.electronAPI.license.getTrialInfo()
+    ])
+    setIsLicensed(status.licensed)
+    setLicenseInfo(info.licenseInfo)
+    setTrialInfo(trial)
+    setShowLicenseScreenAfterSetup(false) // Hide license screen and show main app
+  }
+
+  if (needsSetup) {
+    return <SetupPage onStart={handleStart} onRestore={handleRestore} />
+  }
+
+  if (showLicenseScreenAfterSetup || !isLicensed) {
+    return <LicenseScreen onLicenseActivated={handleLicenseActivated} />
+  }
+
   if (currentPage === 'settings') {
     return (
       <ConfirmDialogProvider>
@@ -612,26 +658,6 @@ Esta versão representa um sistema de atualização completamente refeito e prof
           <Toaster />
         </div>
       </ConfirmDialogProvider>
-    )
-  }
-
-  // Verifica se precisa mostrar a tela de licença
-  const shouldShowLicenseScreen = () => {
-    // Se não tem licença válida, mostra a tela
-    if (!isLicensed) return true
-    
-    // Se tem licença mas é trial e o usuário quer gerenciar, não força
-    // A tela de licença só aparece quando realmente não há licença válida
-    return false
-  }
-
-  if (shouldShowLicenseScreen()) {
-    return (
-      <LicenseScreen
-        onLicenseActivated={() => {
-          setIsLicensed(true)
-        }}
-      />
     )
   }
 

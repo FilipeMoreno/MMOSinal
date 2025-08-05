@@ -13,6 +13,11 @@ const electronAPI = {
     resetProgram: () => ipcRenderer.invoke('app-reset-program'),
     restart: () => ipcRenderer.invoke('app-restart')
   },
+
+  settings: {
+    isFirstRun: () => ipcRenderer.invoke('settings-is-first-run'),
+    setFirstRunDone: () => ipcRenderer.invoke('settings-set-first-run-done'),
+  },
   
   // Database operations
   database: {

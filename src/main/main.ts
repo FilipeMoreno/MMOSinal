@@ -698,6 +698,26 @@ ipcMain.handle('db-set-setting', (_, key: string, value: string) => {
   return true
 })
 
+ipcMain.handle('settings-is-first-run', () => {
+  try {
+    const isDone = database.getSetting('first_run_done')
+    return isDone !== '1'
+  } catch (error) {
+    console.error('Error checking first run status:', error)
+    return true // Assume first run on error
+  }
+})
+
+ipcMain.handle('settings-set-first-run-done', () => {
+  try {
+    database.setSetting('first_run_done', '1')
+    return { success: true }
+  } catch (error) {
+    console.error('Error setting first run done:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+  }
+})
+
 ipcMain.handle('db-get-all-settings', () => {
   const settings = database.getAllSettings()
   // Convert array of {key, value} to object with key-value pairs
