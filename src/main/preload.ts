@@ -1,0 +1,222 @@
+import { contextBridge, ipcRenderer } from 'electron'
+
+// Define the API that will be available in the renderer process
+const electronAPI = {
+  // App info
+  getAppVersion: () => ipcRenderer.invoke('get-app-version'),
+  
+  // App operations
+  app: {
+    setAutoLaunch: (enable: boolean) => ipcRenderer.invoke('app-set-auto-launch', enable),
+    getAutoLaunch: () => ipcRenderer.invoke('app-get-auto-launch'),
+    resetProgram: () => ipcRenderer.invoke('app-reset-program'),
+    restart: () => ipcRenderer.invoke('app-restart')
+  },
+  
+  // Database operations
+  database: {
+    // Settings
+    getSetting: (key: string) => ipcRenderer.invoke('db-get-setting', key),
+    setSetting: (key: string, value: string) => ipcRenderer.invoke('db-set-setting', key, value),
+    getAllSettings: () => ipcRenderer.invoke('db-get-all-settings'),
+    
+    // Songs
+    getSongsByFolder: (folder: string) => ipcRenderer.invoke('db-get-songs-by-folder', folder),
+    createSong: (song: any) => ipcRenderer.invoke('db-create-song', song),
+    updateSongPosition: (id: string, position: number) => ipcRenderer.invoke('db-update-song-position', id, position),
+    deleteSong: (id: string) => ipcRenderer.invoke('db-delete-song', id),
+    
+    // Schedules
+    getAllSchedules: () => ipcRenderer.invoke('db-get-all-schedules'),
+    getActiveSchedules: () => ipcRenderer.invoke('db-get-active-schedules'),
+    createSchedule: (schedule: any) => ipcRenderer.invoke('db-create-schedule', schedule),
+    updateSchedule: (id: string, updates: any) => ipcRenderer.invoke('db-update-schedule', id, updates),
+    deleteSchedule: (id: string) => ipcRenderer.invoke('db-delete-schedule', id),
+    
+    // Hymns
+    getHymnByType: (type: 'nacional' | 'colegio') => ipcRenderer.invoke('db-get-hymn-by-type', type),
+    getAllHymns: () => ipcRenderer.invoke('db-get-all-hymns'),
+    createHymn: (hymn: any) => ipcRenderer.invoke('db-create-hymn', hymn),
+    
+    // Execution log
+    logExecution: (log: any) => ipcRenderer.invoke('db-log-execution', log),
+    getRecentExecutions: (limit?: number) => ipcRenderer.invoke('db-get-recent-executions', limit)
+  },
+  
+  // Audio operations
+  audio: {
+    playSong: (song: any) => ipcRenderer.invoke('audio-play-song', song),
+    playFromFolder: (folder: string) => ipcRenderer.invoke('audio-play-from-folder', folder),
+    pause: () => ipcRenderer.invoke('audio-pause'),
+    resume: () => ipcRenderer.invoke('audio-resume'),
+    stop: () => ipcRenderer.invoke('audio-stop'),
+    stopScheduled: () => ipcRenderer.invoke('audio-stop-scheduled'),
+    setVolume: (volume: number) => ipcRenderer.invoke('audio-set-volume', volume),
+    getState: () => ipcRenderer.invoke('audio-get-state'),
+    getCurrentSong: () => ipcRenderer.invoke('audio-get-current-song'),
+    playNext: (folder: string) => ipcRenderer.invoke('audio-play-next', folder),
+    playPrevious: (folder: string) => ipcRenderer.invoke('audio-play-previous', folder),
+    seek: (position: number) => ipcRenderer.invoke('audio-seek', position),
+    updatePosition: (position: number, duration: number) => ipcRenderer.invoke('audio-update-position', position, duration),
+    resumeLastSong: () => ipcRenderer.invoke('audio-resume-last-song'),
+    hasResumeAvailable: () => ipcRenderer.invoke('audio-has-resume-available'),
+    onSongEnded: () => ipcRenderer.invoke('audio-on-song-ended')
+  },
+  
+  // File system operations
+  fs: {
+    getMusicFolderPath: (folder?: string) => ipcRenderer.invoke('fs-get-music-folder-path', folder),
+    listFilesInFolder: (folder: string) => ipcRenderer.invoke('fs-list-files-in-folder', folder),
+    uploadMusicFiles: (folder: string) => ipcRenderer.invoke('fs-upload-music-files', folder),
+    deleteMusicFile: (folder: string, fileName: string) => ipcRenderer.invoke('fs-delete-music-file', folder, fileName),
+    getAllMusicFolders: () => ipcRenderer.invoke('fs-get-all-music-folders'),
+    createMusicFolder: (folderName: string, displayName?: string) => ipcRenderer.invoke('fs-create-music-folder', folderName, displayName),
+    deleteMusicFolder: (folderName: string) => ipcRenderer.invoke('fs-delete-music-folder', folderName),
+    renameMusicFolder: (oldName: string, newName: string, displayName?: string) => ipcRenderer.invoke('fs-rename-music-folder', oldName, newName, displayName)
+  },
+
+  // Scheduler operations
+  scheduler: {
+    getNextSchedule: () => ipcRenderer.invoke('scheduler-get-next-schedule'),
+    toggleSchedule: (scheduleId: string, isActive: boolean) => ipcRenderer.invoke('scheduler-toggle-schedule', scheduleId, isActive),
+    getScheduleCount: () => ipcRenderer.invoke('scheduler-get-schedule-count'),
+    setAutoStart: (enabled: boolean) => ipcRenderer.invoke('scheduler-set-auto-start', enabled)
+  },
+
+  // Backup operations
+  backup: {
+    create: () => ipcRenderer.invoke('backup-create'),
+    createAuto: () => ipcRenderer.invoke('backup-create-auto'),
+    selectFile: () => ipcRenderer.invoke('backup-select-file'),
+    restore: () => ipcRenderer.invoke('backup-restore'),
+    restoreFromFile: (filePath: string) => ipcRenderer.invoke('backup-restore-from-file', filePath),
+    validate: (filePath: string) => ipcRenderer.invoke('backup-validate', filePath),
+    getList: () => ipcRenderer.invoke('backup-get-list'),
+    cleanupOld: () => ipcRenderer.invoke('backup-cleanup-old'),
+    startAuto: () => ipcRenderer.invoke('backup-start-auto'),
+    stopAuto: () => ipcRenderer.invoke('backup-stop-auto'),
+    delete: (filePath: string) => ipcRenderer.invoke('backup-delete', filePath)
+  },
+
+  // License operations
+  license: {
+    validate: (key: string) => ipcRenderer.invoke('license-validate', key),
+    activate: (key: string, customerInfo?: { name: string; email: string; company?: string }) => 
+      ipcRenderer.invoke('license-activate', key, customerInfo),
+    deactivate: () => ipcRenderer.invoke('license-deactivate'),
+    getStatus: () => ipcRenderer.invoke('license-get-status'),
+    getInfo: () => ipcRenderer.invoke('license-get-info'),
+    getTrialInfo: () => ipcRenderer.invoke('license-get-trial-info'),
+    hasFeature: (feature: string) => ipcRenderer.invoke('license-has-feature', feature),
+    generateReport: () => ipcRenderer.invoke('license-generate-report')
+  },
+
+  // Update operations
+  update: {
+    checkForUpdates: () => ipcRenderer.invoke('update-check-for-updates'),
+    downloadUpdate: () => ipcRenderer.invoke('update-download-update'),
+    quitAndInstall: () => ipcRenderer.invoke('update-quit-and-install'),
+    getStatus: () => ipcRenderer.invoke('update-get-status'),
+    
+    // Event listeners for update events
+    onUpdateChecking: (callback: () => void) => {
+      ipcRenderer.on('update-checking', callback)
+      return () => ipcRenderer.removeListener('update-checking', callback)
+    },
+    onUpdateAvailable: (callback: () => void) => {
+      ipcRenderer.on('update-available', callback)
+      return () => ipcRenderer.removeListener('update-available', callback)
+    },
+    onUpdateNotAvailable: (callback: () => void) => {
+      ipcRenderer.on('update-not-available', callback)
+      return () => ipcRenderer.removeListener('update-not-available', callback)
+    },
+    onUpdateError: (callback: (error: string) => void) => {
+      const handler = (_: any, error: string) => callback(error)
+      ipcRenderer.on('update-error', handler)
+      return () => ipcRenderer.removeListener('update-error', handler)
+    },
+    onUpdateDownloadProgress: (callback: (progress: any) => void) => {
+      const handler = (_: any, progress: any) => callback(progress)
+      ipcRenderer.on('update-download-progress', handler)
+      return () => ipcRenderer.removeListener('update-download-progress', handler)
+    },
+    onUpdateDownloaded: (callback: (info: any) => void) => {
+      const handler = (_: any, info: any) => callback(info)
+      ipcRenderer.on('update-downloaded', handler)
+      return () => ipcRenderer.removeListener('update-downloaded', handler)
+    },
+    onShowRestartDialog: (callback: (data: { title: string; message: string; detail: string }) => void) => {
+      const handler = (_: any, data: { title: string; message: string; detail: string }) => callback(data)
+      ipcRenderer.on('show-restart-dialog', handler)
+      return () => ipcRenderer.removeListener('show-restart-dialog', handler)
+    }
+  },
+
+  // Audio event listeners for renderer-side audio handling
+  audioEvents: {
+    onPlay: (callback: (data: any) => void) => {
+      ipcRenderer.on('audio-play', (_, data) => callback(data))
+      return () => ipcRenderer.removeListener('audio-play', callback)
+    },
+    onPause: (callback: () => void) => {
+      ipcRenderer.on('audio-pause', () => callback())
+      return () => ipcRenderer.removeListener('audio-pause', callback)
+    },
+    onResume: (callback: () => void) => {
+      ipcRenderer.on('audio-resume', () => callback())
+      return () => ipcRenderer.removeListener('audio-resume', callback)
+    },
+    onStop: (callback: () => void) => {
+      ipcRenderer.on('audio-stop', () => callback())
+      return () => ipcRenderer.removeListener('audio-stop', callback)
+    },
+    onVolume: (callback: (volume: number) => void) => {
+      const handler = (_: any, volume: number) => callback(volume)
+      ipcRenderer.on('audio-volume', handler)
+      return () => ipcRenderer.removeListener('audio-volume', handler)
+    },
+    onSeek: (callback: (position: number) => void) => {
+      const handler = (_: any, position: number) => callback(position)
+      ipcRenderer.on('audio-seek', handler)
+      return () => ipcRenderer.removeListener('audio-seek', handler)
+    },
+    onPreload: (callback: (data: any) => void) => {
+      ipcRenderer.on('audio-preload', (_, data) => callback(data))
+      return () => ipcRenderer.removeListener('audio-preload', callback)
+    },
+    onCleanup: (callback: () => void) => {
+      ipcRenderer.on('audio-cleanup', () => callback())
+      return () => ipcRenderer.removeListener('audio-cleanup', callback)
+    }
+  },
+
+  // Navigation event listener
+  navigation: {
+    onNavigate: (callback: (tabId: string) => void) => {
+      const handler = (_: any, tabId: string) => callback(tabId)
+      ipcRenderer.on('navigate-to-tab', handler)
+      return () => ipcRenderer.removeListener('navigate-to-tab', handler)
+    }
+  },
+
+  // Schedule event listeners
+  schedule: {
+    onScheduleStarted: (callback: (data: any) => void) => {
+      const handler = (_: any, data: any) => callback(data)
+      ipcRenderer.on('schedule-started', handler)
+      return () => ipcRenderer.removeListener('schedule-started', handler)
+    },
+    onScheduleEnded: (callback: (data: any) => void) => {
+      const handler = (_: any, data: any) => callback(data)
+      ipcRenderer.on('schedule-ended', handler)
+      return () => ipcRenderer.removeListener('schedule-ended', handler)
+    }
+  }
+}
+
+// Expose the API to the renderer process
+contextBridge.exposeInMainWorld('electronAPI', electronAPI)
+
+// Type definitions for TypeScript
+export type ElectronAPI = typeof electronAPI

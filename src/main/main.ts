@@ -1,0 +1,1032 @@
+import { app, BrowserWindow, ipcMain, dialog, protocol, Menu } from 'electron'
+import { join } from 'path'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync, createReadStream, rmSync, renameSync } from 'fs'
+import * as fs from 'fs'
+import { isDev } from './utils'
+import { database } from './database/database'
+import { audioService } from './services/audioService'
+import { schedulerService } from './services/schedulerService'
+import { backupService } from './services/backupService'
+import { UpdateService } from './services/updateService'
+import { LicenseService } from './services/licenseService'
+
+const licenseService = new LicenseService()
+
+
+let mainWindow: BrowserWindow | null = null
+let updateService: UpdateService | null = null
+
+// Register custom protocol schemes as privileged before app ready
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'mmosinal-audio',
+    privileges: {
+      bypassCSP: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true
+    }
+  }
+])
+
+// Função para obter o caminho das pastas de música
+const getMusicFolderPath = (folder?: string): string => {
+  const userDataPath = app.getPath('userData')
+  const musicPath = join(userDataPath, 'music')
+  
+  // Cria o diretório principal se não existir
+  if (!existsSync(musicPath)) {
+    mkdirSync(musicPath, { recursive: true })
+  }
+  
+  if (folder) {
+    const folderPath = join(musicPath, folder)
+    if (!existsSync(folderPath)) {
+      mkdirSync(folderPath, { recursive: true })
+    }
+    return folderPath
+  }
+  
+  return musicPath
+}
+
+// Função para criar todas as pastas padrão
+const createMusicFolders = (): void => {
+  const folders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais']
+  folders.forEach(folder => getMusicFolderPath(folder))
+}
+
+// Função para criar menu customizado
+const createMenu = (): void => {
+  const template: any = [
+    {
+      label: 'Arquivo',
+      submenu: [
+        {
+          label: 'Configurações',
+          click: () => {
+            if (mainWindow && mainWindow.webContents) {
+              mainWindow.webContents.send('navigate-to-tab', 'settings')
+            }
+          }
+        },
+        {
+          label: 'Backup',
+          click: () => {
+            if (mainWindow && mainWindow.webContents) {
+              mainWindow.webContents.send('navigate-to-tab', 'backup')
+            }
+          }
+        },
+        {
+          label: 'Verificar Atualização',
+          click: async () => {
+            if (updateService) {
+              try {
+                const hasUpdate = await updateService.checkForUpdates()
+                if (hasUpdate) {
+                  // Send event to renderer to show custom dialog
+                  mainWindow!.webContents.send('update-available')
+                } else {
+                  // Send event to renderer to show no update dialog
+                  mainWindow!.webContents.send('update-not-available')
+                }
+              } catch (error) {
+                console.error('Error checking for updates:', error)
+                // Send event to renderer to show error dialog
+                const errorMessage = error instanceof Error ? error.message : 'Unknown error'
+                mainWindow!.webContents.send('update-error', errorMessage)
+              }
+            }
+          }
+        },
+        { type: 'separator' },
+        {
+          label: 'Sobre',
+          click: () => {
+            if (mainWindow && mainWindow.webContents) {
+              mainWindow.webContents.send('navigate-to-tab', 'about')
+            }
+          }
+        },
+        {
+          label: 'Sair',
+          accelerator: 'Ctrl+Q',
+          click: () => {
+            app.quit()
+          }
+        }
+      ]
+    },
+    {
+      label: 'Navegação',
+      submenu: [
+        {
+          label: 'Dashboard',
+          accelerator: 'Ctrl+1',
+          click: () => {
+            if (mainWindow && mainWindow.webContents) {
+              mainWindow.webContents.send('navigate-to-tab', 'main')
+              setTimeout(() => {
+                mainWindow!.webContents.send('navigate-to-tab', 'dashboard')
+              }, 100)
+            }
+          }
+        },
+        {
+          label: 'Música',
+          accelerator: 'Ctrl+2',
+          click: () => {
+            if (mainWindow && mainWindow.webContents) {
+              mainWindow.webContents.send('navigate-to-tab', 'main')
+              setTimeout(() => {
+                mainWindow!.webContents.send('navigate-to-tab', 'musica')
+              }, 100)
+            }
+          }
+        },
+        {
+          label: 'Horários',
+          accelerator: 'Ctrl+3',
+          click: () => {
+            if (mainWindow && mainWindow.webContents) {
+              mainWindow.webContents.send('navigate-to-tab', 'main')
+              setTimeout(() => {
+                mainWindow!.webContents.send('navigate-to-tab', 'horarios')
+              }, 100)
+            }
+          }
+        }
+      ]
+    }
+  ]
+
+  const menu = Menu.buildFromTemplate(template)
+  Menu.setApplicationMenu(menu)
+}
+
+const createWindow = (): void => {
+  mainWindow = new BrowserWindow({
+    width: 1200,
+    height: 800,
+    minWidth: 1000,
+    minHeight: 600,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      preload: join(__dirname, 'preload.js'),
+      webSecurity: false, // Needed for Howler.js to load local audio files
+      allowRunningInsecureContent: true, // Needed for audio playback in development
+      nodeIntegrationInWorker: false
+    },
+    titleBarStyle: 'default',
+    icon: join(__dirname, '../../assets/icon.png'),
+    show: false
+  })
+
+  if (isDev) {
+    mainWindow.loadURL('http://localhost:3000')
+    mainWindow.webContents.openDevTools()
+  } else {
+    mainWindow.loadFile(join(__dirname, '../dist-renderer/index.html'))
+  }
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show()
+  })
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
+  })
+}
+
+app.whenReady().then(async () => {
+  // Register custom protocol for serving audio files
+  protocol.registerStreamProtocol('mmosinal-audio', (request, callback) => {
+    try {
+      const url = request.url.replace('mmosinal-audio://', '')
+      const decodedPath = decodeURIComponent(url)
+      console.log('🎵 Serving audio file:', decodedPath)
+      
+      // Verify file exists before serving
+      if (existsSync(decodedPath)) {
+        const stream = createReadStream(decodedPath)
+        const stat = statSync(decodedPath)
+        
+        // Determine content type based on file extension
+        const ext = decodedPath.toLowerCase().split('.').pop()
+        const contentTypeMap: Record<string, string> = {
+          'mp3': 'audio/mpeg',
+          'wav': 'audio/wav',
+          'm4a': 'audio/mp4',
+          'ogg': 'audio/ogg',
+          'flac': 'audio/flac'
+        }
+        const contentType = contentTypeMap[ext || ''] || 'audio/mpeg'
+        
+        callback({
+          statusCode: 200,
+          headers: {
+            'Content-Type': contentType,
+            'Content-Length': stat.size.toString(),
+            'Accept-Ranges': 'bytes',
+            'Cache-Control': 'no-cache'
+          },
+          data: stream
+        })
+      } else {
+        console.error('❌ Audio file not found:', decodedPath)
+        callback({
+          statusCode: 404,
+          headers: {},
+          data: Buffer.from('File not found')
+        })
+      }
+    } catch (error) {
+      console.error('Error serving audio file:', error)
+      callback({
+        statusCode: 500,
+        headers: {},
+        data: Buffer.from('Internal server error')
+      })
+    }
+  })
+
+  // Initialize database
+  try {
+    await database.initialize()
+    console.log('Database initialized successfully')
+  } catch (error) {
+    console.error('Failed to initialize database:', error)
+  }
+
+  // Create music folders
+  createMusicFolders()
+  console.log('Music folders created successfully')
+
+  // Initialize audio service
+  try {
+    await audioService.initialize()
+    console.log('Audio service initialized successfully')
+  } catch (error) {
+    console.error('Failed to initialize audio service:', error)
+  }
+
+  // Initialize scheduler
+  try {
+    await schedulerService.initialize()
+    console.log('Scheduler initialized successfully')
+  } catch (error) {
+    console.error('Failed to initialize scheduler:', error)
+  }
+
+  createWindow()
+  
+  // Create custom menu
+  createMenu()
+
+  // Initialize update service after window is created
+  if (mainWindow) {
+    updateService = new UpdateService(mainWindow)
+    // Set main window reference for audio service
+    audioService.setMainWindow(mainWindow)
+    // Start auto-checking for updates (optional)
+    updateService.autoCheckForUpdates()
+  }
+
+  // Check license status on app start
+  if (!licenseService.isLicensed()) {
+    console.log('Application is not licensed. Showing license prompt.')
+    // You might want to show a specific window/dialog here
+    // For now, we'll just log and let the UI handle it.
+  }
+
+  // Initialize backup service
+  try {
+    backupService.startAutoBackup()
+    console.log('Backup service initialized successfully')
+  } catch (error) {
+    console.error('Failed to initialize backup service:', error)
+  }
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow()
+      if (mainWindow) {
+        updateService = new UpdateService(mainWindow)
+      }
+    }
+  })
+})
+
+// Cleanup on quit
+app.on('before-quit', async (event) => {
+  event.preventDefault()
+  try {
+    console.log('Running cleanup before quit...')
+    
+    // 1. Stop services that don't depend on the database
+    schedulerService.cleanup()
+    audioService.cleanup()
+    backupService.stopAutoBackup()
+
+    // 2. Create exit backup (if enabled)
+    await backupService.createExitBackup()
+
+    // 3. Close the database connection
+    database.close()
+    
+    console.log('Cleanup finished, exiting application.')
+  } catch (error) {
+    console.error('Error during cleanup:', error)
+  } finally {
+    app.exit()
+  }
+})
+
+// IPC handlers for database operations
+ipcMain.handle('get-app-version', () => {
+  return app.getVersion()
+})
+
+// Auto launch functionality
+ipcMain.handle('app-set-auto-launch', async (_, enable: boolean) => {
+  try {
+    if (process.platform === 'win32') {
+      const AutoLaunch = require('auto-launch')
+      const mmosinalAutoLauncher = new AutoLaunch({
+        name: 'MMOSinal',
+        path: process.execPath,
+      })
+      
+      if (enable) {
+        await mmosinalAutoLauncher.enable()
+      } else {
+        await mmosinalAutoLauncher.disable()
+      }
+      
+      return { success: true }
+    } else {
+      return { success: false, error: 'Auto launch only supported on Windows' }
+    }
+  } catch (error) {
+    console.error('Error setting auto launch:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+  }
+})
+
+ipcMain.handle('app-get-auto-launch', async () => {
+  try {
+    if (process.platform === 'win32') {
+      const AutoLaunch = require('auto-launch')
+      const mmosinalAutoLauncher = new AutoLaunch({
+        name: 'MMOSinal',
+        path: process.execPath,
+      })
+      
+      const isEnabled = await mmosinalAutoLauncher.isEnabled()
+      return { success: true, enabled: isEnabled }
+    } else {
+      return { success: false, enabled: false }
+    }
+  } catch (error) {
+    console.error('Error getting auto launch status:', error)
+    return { success: false, enabled: false, error: error instanceof Error ? error.message : 'Unknown error' }
+  }
+})
+
+// Reset and restart functionality
+ipcMain.handle('app-reset-program', async () => {
+  try {
+    console.log('Starting program reset...')
+    
+    // Stop all services
+    schedulerService.cleanup()
+    audioService.cleanup()
+    
+    // Clear all database tables
+    database.resetAllData()
+    
+    // Remove music files
+    const musicPath = getMusicFolderPath()
+    const folders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais']
+    
+    for (const folder of folders) {
+      const folderPath = join(musicPath, folder)
+      if (existsSync(folderPath)) {
+        try {
+          const files = readdirSync(folderPath)
+          for (const file of files) {
+            const filePath = join(folderPath, file)
+            if (statSync(filePath).isFile()) {
+              unlinkSync(filePath)
+            }
+          }
+          console.log(`Cleared folder: ${folder}`)
+        } catch (error) {
+          console.error(`Error clearing folder ${folder}:`, error)
+        }
+      }
+    }
+    
+    console.log('Program reset completed successfully')
+    return { success: true }
+  } catch (error) {
+    console.error('Error resetting program:', error)
+    return { 
+      success: false, 
+      error: error instanceof Error ? error.message : 'Unknown error' 
+    }
+  }
+})
+
+ipcMain.handle('app-restart', () => {
+  console.log('Restarting application...')
+  app.relaunch()
+  app.exit(0)
+  return { success: true }
+})
+
+// Settings
+ipcMain.handle('db-get-setting', (_, key: string) => {
+  return database.getSetting(key)
+})
+
+ipcMain.handle('db-set-setting', (_, key: string, value: string) => {
+  database.setSetting(key, value)
+  return true
+})
+
+ipcMain.handle('db-get-all-settings', () => {
+  return database.getAllSettings()
+})
+
+// Songs
+ipcMain.handle('db-get-songs-by-folder', (_, folder: string) => {
+  return database.getSongsByFolder(folder)
+})
+
+ipcMain.handle('db-create-song', (_, song: any) => {
+  return database.createSong(song)
+})
+
+ipcMain.handle('db-update-song-position', (_, id: string, position: number) => {
+  database.updateSongPosition(id, position)
+  return true
+})
+
+ipcMain.handle('db-delete-song', (_, id: string) => {
+  database.deleteSong(id)
+  return true
+})
+
+// Schedules
+ipcMain.handle('db-get-all-schedules', () => {
+  return database.getAllSchedules()
+})
+
+ipcMain.handle('db-get-active-schedules', () => {
+  return database.getActiveSchedules()
+})
+
+ipcMain.handle('db-create-schedule', async (_, schedule: any) => {
+  const newSchedule = database.createSchedule(schedule)
+  
+  // Adiciona ao scheduler se ativo
+  if (newSchedule.is_active) {
+    await schedulerService.addSchedule(newSchedule)
+  }
+  
+  return newSchedule
+})
+
+ipcMain.handle('db-update-schedule', async (_, id: string, updates: any) => {
+  database.updateSchedule(id, updates)
+  
+  // Atualiza no scheduler
+  const updatedSchedule = database.getAllSchedules().find(s => s.id === id)
+  if (updatedSchedule) {
+    await schedulerService.updateSchedule(updatedSchedule)
+  }
+  
+  return true
+})
+
+ipcMain.handle('db-delete-schedule', (_, id: string) => {
+  // Remove do scheduler primeiro
+  schedulerService.removeSchedule(id)
+  
+  // Remove do banco de dados
+  database.deleteSchedule(id)
+  return true
+})
+
+// Hymns
+ipcMain.handle('db-get-hymn-by-type', (_, type: 'nacional' | 'colegio') => {
+  return database.getHymnByType(type)
+})
+
+ipcMain.handle('db-get-all-hymns', () => {
+  return database.getAllHymns()
+})
+
+ipcMain.handle('db-create-hymn', (_, hymn: any) => {
+  return database.createHymn(hymn)
+})
+
+// Execution log
+ipcMain.handle('db-log-execution', (_, log: any) => {
+  return database.logExecution(log)
+})
+
+ipcMain.handle('db-get-recent-executions', (_, limit?: number) => {
+  return database.getRecentExecutions(limit)
+})
+
+// File system operations
+ipcMain.handle('fs-get-music-folder-path', (_, folder?: string) => {
+  return getMusicFolderPath(folder)
+})
+
+ipcMain.handle('fs-list-files-in-folder', (_, folder: string) => {
+  const folderPath = getMusicFolderPath(folder)
+  try {
+    const files = readdirSync(folderPath)
+    return files.filter(file => {
+      const filePath = join(folderPath, file)
+      const stat = statSync(filePath)
+      return stat.isFile() && /\.(mp3|wav|m4a|ogg|flac)$/i.test(file)
+    }).map(file => {
+      const filePath = join(folderPath, file)
+      const stat = statSync(filePath)
+      return {
+        name: file,
+        path: filePath,
+        size: stat.size,
+        modified: stat.mtime
+      }
+    })
+  } catch (error) {
+    console.error('Error listing files:', error)
+    return []
+  }
+})
+
+// Função para sanitizar nome de arquivo
+const sanitizeFileName = (fileName: string): string => {
+  // Remove caracteres especiais e substitui por underscore
+  const nameWithoutExt = fileName.replace(/\.[^/.]+$/, "")
+  const extension = fileName.split('.').pop()
+  const sanitized = nameWithoutExt
+    .replace(/[^\w\s-]/g, '') // Remove caracteres especiais
+    .replace(/\s+/g, '_') // Substitui espaços por underscore
+    .toLowerCase() // Converte para minúsculas
+    .substring(0, 50) // Limita a 50 caracteres
+  
+  return `${sanitized}.${extension}`
+}
+
+// Função para obter duração do áudio (simplificada)
+const getAudioDuration = async (filePath: string): Promise<number> => {
+  // Por enquanto retorna 0, mas pode ser implementado com bibliotecas como ffprobe
+  // Para uma implementação completa, seria necessário instalar ffmpeg ou similar
+  return 0
+}
+
+ipcMain.handle('fs-upload-music-files', async (_, folder: string) => {
+  const result = await dialog.showOpenDialog(mainWindow!, {
+    title: 'Selecionar Arquivos de Música',
+    properties: ['openFile', 'multiSelections'],
+    filters: [
+      {
+        name: 'Arquivos de Áudio',
+        extensions: ['mp3', 'wav', 'm4a', 'ogg', 'flac']
+      }
+    ]
+  })
+
+  if (result.canceled || result.filePaths.length === 0) {
+    return { success: false, files: [] }
+  }
+
+  const folderPath = getMusicFolderPath(folder)
+  const uploadedFiles = []
+
+  for (const filePath of result.filePaths) {
+    try {
+      const originalFileName = filePath.split(/[\\/]/).pop()!
+      const sanitizedFileName = sanitizeFileName(originalFileName)
+      const destinationPath = join(folderPath, sanitizedFileName)
+      
+      // Verifica se já existe um arquivo com o mesmo nome
+      let finalFileName = sanitizedFileName
+      let counter = 1
+      let finalDestinationPath = destinationPath
+      
+      while (existsSync(finalDestinationPath)) {
+        const nameWithoutExt = sanitizedFileName.replace(/\.[^/.]+$/, "")
+        const extension = sanitizedFileName.split('.').pop()
+        finalFileName = `${nameWithoutExt}_${counter}.${extension}`
+        finalDestinationPath = join(folderPath, finalFileName)
+        counter++
+      }
+      
+      // Copia o arquivo para a pasta de destino
+      copyFileSync(filePath, finalDestinationPath)
+      
+      // Obtém metadados do arquivo
+      const stats = statSync(finalDestinationPath)
+      const duration = await getAudioDuration(finalDestinationPath)
+      
+      uploadedFiles.push({
+        originalPath: filePath,
+        destinationPath: finalDestinationPath,
+        fileName: finalFileName,
+        originalFileName,
+        size: stats.size,
+        duration,
+        processed: true
+      })
+      
+      console.log(`Uploaded and processed: ${originalFileName} -> ${finalFileName}`)
+    } catch (error) {
+      console.error(`Error processing file ${filePath}:`, error)
+    }
+  }
+
+  return { success: true, files: uploadedFiles }
+})
+
+ipcMain.handle('fs-delete-music-file', (_, folder: string, fileName: string) => {
+  try {
+    const folderPath = getMusicFolderPath(folder)
+    const filePath = join(folderPath, fileName)
+    
+    if (existsSync(filePath)) {
+      unlinkSync(filePath)
+      return { success: true }
+    } else {
+      return { success: false, error: 'File not found' }
+    }
+  } catch (error) {
+    console.error('Error deleting file:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+  }
+})
+
+ipcMain.handle('fs-get-all-music-folders', () => {
+  try {
+    const musicPath = getMusicFolderPath()
+    const folders: Record<string, string> = {}
+    
+    // Add default folders first
+    const defaultFolders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais']
+    const defaultLabels = ['Sinal Principal', 'Oração', 'Hinos', 'Entrada', 'Especiais']
+    
+    defaultFolders.forEach((folder, index) => {
+      folders[folder] = defaultLabels[index]
+    })
+    
+    // Add custom folders
+    if (existsSync(musicPath)) {
+      const items = readdirSync(musicPath)
+      items.forEach(item => {
+        const itemPath = join(musicPath, item)
+        const stat = statSync(itemPath)
+        if (stat.isDirectory() && !defaultFolders.includes(item)) {
+          // Try to get display name from database settings
+          const displayName = database.getSetting(`folder_display_${item}`)
+          folders[item] = displayName || (item.charAt(0).toUpperCase() + item.slice(1))
+        }
+      })
+    }
+    
+    return folders
+  } catch (error) {
+    console.error('Error getting music folders:', error)
+    return { sinal: 'Sinal Principal', oracao: 'Oração', hinos: 'Hinos', entrada: 'Entrada', especiais: 'Especiais' }
+  }
+})
+
+ipcMain.handle('fs-create-music-folder', (_, folderName: string, displayName?: string) => {
+  try {
+    // Sanitize folder name
+    const sanitizedName = folderName.replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase()
+    
+    if (!sanitizedName) {
+      return { success: false, error: 'Nome de pasta inválido' }
+    }
+    
+    const folderPath = getMusicFolderPath(sanitizedName)
+    
+    if (existsSync(folderPath)) {
+      return { success: false, error: 'Pasta já existe' }
+    }
+    
+    mkdirSync(folderPath, { recursive: true })
+    
+    // Store display name in database settings if provided
+    if (displayName && displayName !== sanitizedName) {
+      database.setSetting(`folder_display_${sanitizedName}`, displayName)
+    }
+    
+    return { success: true, folderName: sanitizedName, displayName: displayName || sanitizedName }
+  } catch (error) {
+    console.error('Error creating folder:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+  }
+})
+
+ipcMain.handle('fs-delete-music-folder', (_, folderName: string) => {
+  try {
+    // Don't allow deletion of default folders
+    const defaultFolders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais']
+    if (defaultFolders.includes(folderName)) {
+      return { success: false, error: 'Não é possível excluir pastas padrão' }
+    }
+    
+    const folderPath = getMusicFolderPath(folderName)
+    
+    if (!existsSync(folderPath)) {
+      return { success: false, error: 'Pasta não encontrada' }
+    }
+    
+    // Check if folder has songs
+    const songs = database.getSongsByFolder(folderName)
+    if (songs.length > 0) {
+      return { success: false, error: 'Não é possível excluir pasta que contém músicas' }
+    }
+    
+    // Remove folder and its display name setting
+    fs.rmSync(folderPath, { recursive: true, force: true })
+    database.deleteFolderDisplaySetting(folderName)
+    
+    return { success: true }
+  } catch (error) {
+    console.error('Error deleting folder:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+  }
+})
+
+ipcMain.handle('fs-rename-music-folder', (_, oldName: string, newName: string, displayName?: string) => {
+  try {
+    // Don't allow renaming of default folders
+    const defaultFolders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais']
+    if (defaultFolders.includes(oldName)) {
+      return { success: false, error: 'Não é possível renomear pastas padrão' }
+    }
+    
+    // Sanitize new name
+    const sanitizedNewName = newName.replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase()
+    
+    if (!sanitizedNewName) {
+      return { success: false, error: 'Nome de pasta inválido' }
+    }
+    
+    const oldPath = getMusicFolderPath(oldName)
+    const newPath = getMusicFolderPath(sanitizedNewName)
+    
+    if (!existsSync(oldPath)) {
+      return { success: false, error: 'Pasta original não encontrada' }
+    }
+    
+    if (existsSync(newPath) && oldPath !== newPath) {
+      return { success: false, error: 'Já existe uma pasta com esse nome' }
+    }
+    
+    // Only rename if paths are different
+    if (oldPath !== newPath) {
+      fs.renameSync(oldPath, newPath)
+      
+      // Update database - change folder name in songs table
+      database.updateSongsFolderName(oldName, sanitizedNewName)
+    }
+    
+    // Update display name setting
+    database.deleteFolderDisplaySetting(oldName)
+    if (displayName && displayName !== sanitizedNewName) {
+      database.setSetting(`folder_display_${sanitizedNewName}`, displayName)
+    }
+    
+    return { success: true, oldName, newName: sanitizedNewName, displayName: displayName || sanitizedNewName }
+  } catch (error) {
+    console.error('Error renaming folder:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+  }
+})
+
+// Audio operations
+ipcMain.handle('audio-play-song', async (_, song: any) => {
+  return await audioService.playSong(song)
+})
+
+ipcMain.handle('audio-play-from-folder', async (_, folder: string) => {
+  return await audioService.playFromFolder(folder as any)
+})
+
+ipcMain.handle('audio-pause', () => {
+  return audioService.pause()
+})
+
+ipcMain.handle('audio-resume', () => {
+  return audioService.resume()
+})
+
+ipcMain.handle('audio-stop', () => {
+  return audioService.stop()
+})
+
+ipcMain.handle('audio-stop-scheduled', () => {
+  return audioService.stopScheduled()
+})
+
+ipcMain.handle('audio-set-volume', (_, volume: number) => {
+  return audioService.setVolume(volume)
+})
+
+ipcMain.handle('audio-get-state', () => {
+  return audioService.getState()
+})
+
+ipcMain.handle('audio-get-current-song', () => {
+  return audioService.getCurrentSong()
+})
+
+ipcMain.handle('audio-play-next', async (_, folder: string) => {
+  return await audioService.playNext(folder as any)
+})
+
+ipcMain.handle('audio-play-previous', async (_, folder: string) => {
+  return await audioService.playPrevious(folder as any)
+})
+
+ipcMain.handle('audio-seek', (_, position: number) => {
+  return audioService.seek(position)
+})
+
+ipcMain.handle('audio-update-position', (_, position: number, duration: number) => {
+  audioService.updatePosition(position, duration)
+  return true
+})
+
+ipcMain.handle('audio-resume-last-song', async () => {
+  return await audioService.resumeLastSong()
+})
+
+ipcMain.handle('audio-has-resume-available', () => {
+  return audioService.hasResumeAvailable()
+})
+
+ipcMain.handle('audio-on-song-ended', async () => {
+  return await audioService.onSongEnded()
+})
+
+// Scheduler operations
+ipcMain.handle('scheduler-get-next-schedule', () => {
+  return schedulerService.getNextSchedule()
+})
+
+ipcMain.handle('scheduler-toggle-schedule', (_, scheduleId: string, isActive: boolean) => {
+  return schedulerService.toggleSchedule(scheduleId, isActive)
+})
+
+ipcMain.handle('scheduler-get-schedule-count', () => {
+  return schedulerService.getScheduleCount()
+})
+
+ipcMain.handle('scheduler-set-auto-start', (_, enabled: boolean) => {
+  schedulerService.setAutoStartEnabled(enabled)
+  return { success: true }
+})
+
+// Backup operations
+ipcMain.handle('backup-create', async () => {
+  return await backupService.createBackup()
+})
+
+ipcMain.handle('backup-create-auto', async () => {
+  return await backupService.createAutoBackup()
+})
+
+ipcMain.handle('backup-select-file', async () => {
+  return await backupService.selectBackupFile()
+})
+
+ipcMain.handle('backup-restore', async () => {
+  return await backupService.restoreBackup()
+})
+
+ipcMain.handle('backup-restore-from-file', async (_, filePath: string) => {
+  return await backupService.restoreFromFile(filePath)
+})
+
+ipcMain.handle('backup-validate', async (_, filePath: string) => {
+  return await backupService.validateBackup(filePath)
+})
+
+ipcMain.handle('backup-get-list', async () => {
+  return await backupService.getBackupList()
+})
+
+ipcMain.handle('backup-cleanup-old', async () => {
+  await backupService.cleanupOldBackups()
+  return { success: true }
+})
+
+ipcMain.handle('backup-delete', async (_, filePath: string) => {
+  return await backupService.deleteBackup(filePath)
+})
+
+// License operations
+ipcMain.handle('license-validate', async (_, key: string) => {
+  return licenseService.validateLicense(key)
+})
+
+ipcMain.handle('license-activate', async (_, key: string, customerInfo?: { name: string; email: string; company?: string }) => {
+  return licenseService.activateLicense(key, customerInfo)
+})
+
+ipcMain.handle('license-deactivate', () => {
+  return licenseService.deactivateLicense()
+})
+
+ipcMain.handle('license-get-status', () => {
+  const isLicensed = licenseService.isLicensed()
+  const licenseInfo = licenseService.getActivatedLicenseInfo()
+  const trialInfo = licenseService.getTrialInfo()
+  
+  return {
+    licensed: isLicensed,
+    hasActiveLicense: !!licenseInfo,
+    licenseType: licenseInfo?.type || null,
+    isTrialExpired: trialInfo?.isExpired || false,
+    daysRemaining: licenseInfo?.expiryDate ? 
+      Math.max(0, Math.ceil((new Date(licenseInfo.expiryDate).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24))) : 
+      null
+  }
+})
+
+ipcMain.handle('license-get-info', () => {
+  const licenseInfo = licenseService.getActivatedLicenseInfo()
+  const activatedKey = licenseService.getActivatedLicense()
+  
+  return {
+    licenseInfo,
+    activatedKey,
+    isLicensed: !!licenseInfo,
+    hardwareId: licenseInfo?.hardwareId
+  }
+})
+
+ipcMain.handle('license-get-trial-info', () => {
+  return licenseService.getTrialInfo()
+})
+
+ipcMain.handle('license-has-feature', (_, feature: string) => {
+  return licenseService.hasFeature(feature)
+})
+
+ipcMain.handle('license-generate-report', () => {
+  return licenseService.generateLicenseReport()
+})
+
+ipcMain.handle('backup-start-auto', () => {
+  backupService.startAutoBackup()
+  return { success: true }
+})
+
+ipcMain.handle('backup-stop-auto', () => {
+  backupService.stopAutoBackup()
+  return { success: true }
+})
+
+// Update operations
+ipcMain.handle('update-check-for-updates', async () => {
+  if (!updateService) {
+    return { success: false, error: 'Update service not initialized' }
+  }
+  return await updateService.checkForUpdates()
+})
+
+ipcMain.handle('update-download-update', async () => {
+  if (!updateService) {
+    return { success: false, error: 'Update service not initialized' }
+  }
+  return await updateService.downloadUpdate()
+})
+
+ipcMain.handle('update-quit-and-install', () => {
+  if (!updateService) {
+    return { success: false, error: 'Update service not initialized' }
+  }
+  updateService.quitAndInstall()
+  return { success: true }
+})
+
+ipcMain.handle('update-get-status', () => {
+  if (!updateService) {
+    return { success: false, error: 'Update service not initialized' }
+  }
+  return updateService.getUpdateStatus()
+})
+

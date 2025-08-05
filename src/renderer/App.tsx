@@ -1,0 +1,747 @@
+import React from 'react'
+import { Clock, Bell, Activity, Music, Calendar } from 'lucide-react'
+import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
+import { Button } from './components/ui/button'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs'
+import { MusicManager } from './components/MusicManager'
+import { AudioPlayer } from './components/AudioPlayer'
+import { ScheduleManager } from './components/ScheduleManager'
+import { UpdateDialog } from './components/UpdateDialog'
+import { HinoNacionalDialog } from './components/HinoNacionalDialog'
+import { HinoColegioDialog } from './components/HinoColegioDialog'
+import { FundoOracaoDialog } from './components/FundoOracaoDialog'
+import { SinalManualDialog } from './components/SinalManualDialog'
+import { AudioPopup } from './components/AudioPopup'
+import { useRendererAudio } from './hooks/useRendererAudio'
+import { ConfirmDialogProvider } from './hooks/useConfirmDialog'
+import { Toaster } from './components/ui/toaster'
+import SettingsPage from './pages/SettingsPage'
+import BackupPage from './pages/BackupPage'
+import ShortcutConfigPage from './pages/ShortcutConfigPage'
+import AboutPage from './pages/AboutPage'
+import { LicenseScreen } from './pages/LicenseScreen'
+
+function App() {
+  // Initialize renderer-side audio handler
+  useRendererAudio()
+  
+  const [theme, setTheme] = React.useState<'light' | 'dark'>('light')
+  const [activeTab, setActiveTab] = React.useState('dashboard')
+  const [currentPage, setCurrentPage] = React.useState<'main' | 'settings' | 'backup' | 'shortcuts' | 'about'>('main')
+  
+  const [currentTime, setCurrentTime] = React.useState(new Date())
+  const [nextSignal, setNextSignal] = React.useState<{
+    schedule: any
+    timeUntil: string
+    countdown: number
+  } | null>(null)
+  const [currentPlayback, setCurrentPlayback] = React.useState<{
+    isPlaying: boolean
+    songTitle?: string
+    type?: 'schedule' | 'manual' | 'hymn'
+    startTime?: Date
+  } | null>(null)
+  // Audio dialog states
+  const [dialogStates, setDialogStates] = React.useState({
+    hinoNacional: false,
+    hinoColegio: false,
+    fundoOracao: false,
+    sinalManual: false
+  })
+  
+  // Audio popup state
+  const [audioPopup, setAudioPopup] = React.useState<{
+    show: boolean
+    title: string
+    type: 'hino-nacional' | 'hino-colegio' | 'fundo-oracao' | 'sinal-manual' | null
+  }>({
+    show: false,
+    title: '',
+    type: null
+  })
+
+  const [updateDialogState, setUpdateDialogState] = React.useState<{
+    show: boolean;
+    type: 'downloaded' | 'checking' | null; // null means no dialog
+    title?: string;
+    message?: string;
+    detail?: string;
+  }>({
+    show: false,
+    type: null,
+  })
+
+  const [isLicensed, setIsLicensed] = React.useState<boolean>(false)
+  const [licenseInfo, setLicenseInfo] = React.useState<any>(null)
+  const [trialInfo, setTrialInfo] = React.useState<any>(null)
+
+  React.useEffect(() => {
+    const timer = setInterval(() => {
+      setCurrentTime(new Date())
+    }, 1000)
+
+    return () => clearInterval(timer)
+  }, [])
+
+  // Initial license check
+  React.useEffect(() => {
+    const checkLicense = async () => {
+      if (!window.electronAPI?.license) return
+      
+      const [status, info, trial] = await Promise.all([
+        window.electronAPI.license.getStatus(),
+        window.electronAPI.license.getInfo(),
+        window.electronAPI.license.getTrialInfo()
+      ])
+      
+      setIsLicensed(status.licensed)
+      setLicenseInfo(info.licenseInfo)
+      setTrialInfo(trial)
+    }
+    checkLicense()
+  }, [])
+
+  // Atualiza informações do próximo sinal
+  React.useEffect(() => {
+    const updateNextSignal = async () => {
+      if (!window.electronAPI?.scheduler) return
+
+      try {
+        const next = await window.electronAPI.scheduler.getNextSchedule()
+        setNextSignal(next)
+      } catch (error) {
+        console.error('Error getting next schedule:', error)
+      }
+    }
+
+    // Atualiza inicialmente
+    updateNextSignal()
+    
+    // Define intervalo baseado no tempo restante - sempre atualiza a cada segundo se há próximo sinal
+    const interval = setInterval(() => {
+      updateNextSignal()
+    }, nextSignal ? 1000 : 30000) // 1s se há próximo sinal, senão 30s
+    
+    return () => clearInterval(interval)
+  }, [nextSignal ? true : false]) // Simplifica a dependência para evitar loops
+
+  // Monitor audio playback status
+  React.useEffect(() => {
+    const updatePlaybackStatus = async () => {
+      if (!window.electronAPI?.audio) return
+
+      try {
+        const state = await window.electronAPI.audio.getState()
+        const song = await window.electronAPI.audio.getCurrentSong()
+        
+        if (state.isPlaying && song) {
+          // Usa o tipo de execução do estado ou mantém o anterior
+          const executionType = state.executionType === 'scheduled' ? 'schedule' : 'manual'
+          setCurrentPlayback(prev => ({
+            isPlaying: true,
+            songTitle: song.title,
+            type: executionType,
+            startTime: prev?.startTime || new Date()
+          }))
+        } else if (!state.isPlaying && !state.isPaused) {
+          setCurrentPlayback(null)
+        }
+      } catch (error) {
+        console.error('Error updating playback status:', error)
+      }
+    }
+
+    updatePlaybackStatus()
+    const interval = setInterval(updatePlaybackStatus, 2000)
+    
+    return () => clearInterval(interval)
+  }, [])
+
+  // Listen for schedule events
+  React.useEffect(() => {
+    if (!window.electronAPI?.schedule) return
+
+    const removeScheduleStarted = window.electronAPI.schedule.onScheduleStarted((data: any) => {
+      console.log('Schedule started:', data)
+      setCurrentPlayback({
+        isPlaying: true,
+        songTitle: `${data.time} - ${data.folder.charAt(0).toUpperCase() + data.folder.slice(1)}`,
+        type: 'schedule',
+        startTime: new Date()
+      })
+    })
+
+    const removeScheduleEnded = window.electronAPI.schedule.onScheduleEnded((data: any) => {
+      console.log('Schedule ended:', data)
+      setCurrentPlayback(null)
+    })
+
+    return () => {
+      removeScheduleStarted()
+      removeScheduleEnded()
+    }
+  }, [])
+
+  // Initialize theme from settings
+  React.useEffect(() => {
+    const loadTheme = async () => {
+      if (!window.electronAPI?.database) return
+      
+      try {
+        const savedTheme = await window.electronAPI.database.getSetting('theme')
+        if (savedTheme === 'dark' || savedTheme === 'light') {
+          setTheme(savedTheme)
+          document.documentElement.classList.toggle('dark', savedTheme === 'dark')
+        }
+      } catch (error) {
+        console.error('Error loading theme:', error)
+      }
+    }
+    
+    loadTheme()
+  }, [])
+
+  // Handle menu navigation from main process
+  React.useEffect(() => {
+    if (window.electronAPI?.navigation?.onNavigate) {
+      const removeNavigationListener = window.electronAPI.navigation.onNavigate((destination: string) => {
+        if (destination === 'settings') {
+          setCurrentPage('settings')
+        } else if (destination === 'backup') {
+          setCurrentPage('backup')
+        } else if (destination === 'shortcuts') {
+          setCurrentPage('shortcuts')
+        } else if (destination === 'about') {
+          setCurrentPage('about')
+        } else if (destination === 'main') {
+          setCurrentPage('main')
+        } else {
+          // Handle tab navigation within main page
+          setCurrentPage('main')
+          setActiveTab(destination)
+        }
+      })
+
+      return () => {
+        removeNavigationListener()
+      }
+    }
+  }, [])
+
+  // Handle update dialog events
+  React.useEffect(() => {
+    if (!window.electronAPI) return
+
+    const handleShowRestartDialog = (data: { title: string; message: string; detail: string }) => {
+      setUpdateDialogState({
+        show: true,
+        type: 'downloaded',
+        title: data.title,
+        message: data.message,
+        detail: data.detail
+      })
+    }
+
+    const handleUpdateChecking = () => {
+      setUpdateDialogState({
+        show: true,
+        type: 'checking',
+      })
+    }
+
+    const handleUpdateAvailable = (info: any) => {
+      setUpdateDialogState(prev => ({ ...prev, show: false, type: null }));
+      // Optionally, show a toast here if needed, as SettingsPage already handles status text
+    };
+
+    const handleUpdateNotAvailable = (info: any) => {
+      setUpdateDialogState(prev => ({ ...prev, show: false, type: null }));
+      // Optionally, show a toast here if needed
+    };
+
+    const handleUpdateError = (error: any) => {
+      setUpdateDialogState(prev => ({ ...prev, show: false, type: null }));
+      // Optionally, show a toast here if needed
+    };
+
+    // Listen for update events
+    const removeShowRestartDialogListener = window.electronAPI.update?.onShowRestartDialog?.(handleShowRestartDialog)
+    const removeUpdateCheckingListener = window.electronAPI.update?.onUpdateChecking?.(handleUpdateChecking)
+    const removeUpdateAvailableListener = window.electronAPI.update?.onUpdateAvailable?.(handleUpdateAvailable)
+    const removeUpdateNotAvailableListener = window.electronAPI.update?.onUpdateNotAvailable?.(handleUpdateNotAvailable)
+    const removeUpdateErrorListener = window.electronAPI.update?.onUpdateError?.(handleUpdateError)
+
+    return () => {
+      // Cleanup listeners if available
+      removeShowRestartDialogListener?.()
+      removeUpdateCheckingListener?.()
+      removeUpdateAvailableListener?.()
+      removeUpdateNotAvailableListener?.()
+      removeUpdateErrorListener?.()
+    }
+  }, [])
+
+  // Monitor audio state to auto-hide popup when playback stops
+  React.useEffect(() => {
+    if (!audioPopup.show) return
+
+    const checkAudioState = async () => {
+      if (!window.electronAPI?.audio) return
+
+      try {
+        const state = await window.electronAPI.audio.getState()
+        // If audio is not playing and not paused, hide popup
+        if (!state.isPlaying && !state.isPaused) {
+          setAudioPopup({ show: false, title: '', type: null })
+        }
+      } catch (error) {
+        console.error('Error checking audio state:', error)
+      }
+    }
+
+    const interval = setInterval(checkAudioState, 1000)
+    return () => clearInterval(interval)
+  }, [audioPopup.show])
+
+  // Dialog control functions
+  const openDialog = (type: keyof typeof dialogStates) => {
+    setDialogStates(prev => ({ ...prev, [type]: true }))
+  }
+
+  const closeDialog = (type: keyof typeof dialogStates) => {
+    setDialogStates(prev => ({ ...prev, [type]: false }))
+    
+    // For manual signal dialog, show popup when closed if there are selections
+    if (type === 'sinalManual') {
+      // Don't clear popup - let SinalManualDialog handle it in its close handler
+    } else {
+      setAudioPopup({ show: false, title: '', type: null })
+    }
+  }
+
+  const minimizeDialog = (type: keyof typeof dialogStates, title: string) => {
+    setDialogStates(prev => ({ ...prev, [type]: false }))
+    setAudioPopup({ 
+      show: true, 
+      title, 
+      type: type === 'hinoNacional' ? 'hino-nacional' :
+            type === 'hinoColegio' ? 'hino-colegio' :
+            type === 'fundoOracao' ? 'fundo-oracao' : 'sinal-manual'
+    })
+  }
+
+  const maximizeFromPopup = () => {
+    const { type } = audioPopup
+    if (!type) return
+
+    const dialogType = type === 'hino-nacional' ? 'hinoNacional' :
+                      type === 'hino-colegio' ? 'hinoColegio' :
+                      type === 'fundo-oracao' ? 'fundoOracao' : 'sinalManual'
+
+    setDialogStates(prev => ({ ...prev, [dialogType]: true }))
+    setAudioPopup({ show: false, title: '', type: null })
+  }
+
+  const closePopup = async () => {
+    // Stop audio when closing popup
+    if (window.electronAPI?.audio) {
+      try {
+        await window.electronAPI.audio.stop()
+      } catch (error) {
+        console.error('Error stopping audio:', error)
+      }
+    }
+    setAudioPopup({ show: false, title: '', type: null })
+  }
+
+  const toggleTheme = async () => {
+    const newTheme = theme === 'light' ? 'dark' : 'light'
+    setTheme(newTheme)
+    document.documentElement.classList.toggle('dark', newTheme === 'dark')
+    
+    if (window.electronAPI?.database) {
+      await window.electronAPI.database.setSetting('theme', newTheme)
+    }
+  }
+
+  const handleNavigateBack = () => {
+    setCurrentPage('main')
+  }
+
+  const handleRestartNow = async () => {
+    if (!window.electronAPI?.update) return
+
+    try {
+      await window.electronAPI.update.quitAndInstall()
+      setUpdateDialogState(prev => ({ ...prev, show: false }))
+    } catch (error) {
+      console.error('Error restarting for update:', error)
+    }
+  }
+
+  const handleRestartLater = () => {
+    setUpdateDialogState(prev => ({ ...prev, show: false }))
+  }
+
+  const handleShowLicenseScreen = () => {
+    setCurrentPage('main')
+    // Força a exibição da tela de licença temporariamente
+    setIsLicensed(false)
+  }
+
+  if (currentPage === 'settings') {
+    return (
+      <ConfirmDialogProvider>
+        <div className={theme}>
+          <SettingsPage 
+            onThemeChange={toggleTheme} 
+            currentTheme={theme} 
+            onNavigateBack={handleNavigateBack}
+          />
+          <Toaster />
+        </div>
+      </ConfirmDialogProvider>
+    )
+  }
+
+  if (currentPage === 'backup') {
+    return (
+      <ConfirmDialogProvider>
+        <div className={theme}>
+          <BackupPage onNavigateBack={handleNavigateBack} />
+          <Toaster />
+        </div>
+      </ConfirmDialogProvider>
+    )
+  }
+
+  if (currentPage === 'shortcuts') {
+    return (
+      <ConfirmDialogProvider>
+        <div className={theme}>
+          <ShortcutConfigPage onNavigateBack={handleNavigateBack} />
+          <Toaster />
+        </div>
+      </ConfirmDialogProvider>
+    )
+  }
+
+  if (currentPage === 'about') {
+    return (
+      <ConfirmDialogProvider>
+        <div className={theme}>
+          <AboutPage onNavigateBack={handleNavigateBack} />
+          <Toaster />
+        </div>
+      </ConfirmDialogProvider>
+    )
+  }
+
+  // Verifica se precisa mostrar a tela de licença
+  const shouldShowLicenseScreen = () => {
+    // Se não tem licença válida, mostra a tela
+    if (!isLicensed) return true
+    
+    // Se tem licença mas é trial e o usuário quer gerenciar, não força
+    // A tela de licença só aparece quando realmente não há licença válida
+    return false
+  }
+
+  if (shouldShowLicenseScreen()) {
+    return (
+      <LicenseScreen
+        onLicenseActivated={() => {
+          setIsLicensed(true)
+        }}
+      />
+    )
+  }
+
+  return (
+    <ConfirmDialogProvider>
+      <div className={`min-h-screen bg-background ${theme}`}>
+      <div className="container mx-auto p-6">
+        <header className="mb-8 flex items-center justify-between">
+          <div>
+            <h1 className="text-4xl font-bold text-primary">MMOSinal</h1>
+            <p className="text-muted-foreground mt-2">Sistema de Sinal Escolar</p>
+          </div>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={toggleTheme}>
+              {theme === 'light' ? '🌙' : '☀️'} {theme === 'light' ? 'Escuro' : 'Claro'}
+            </Button>
+            <Button variant="outline" onClick={() => setCurrentPage('shortcuts')}>
+              ⚙️ Atalhos
+            </Button>
+            {/* Botão de ativação de licença para usuários em trial */}
+            {isLicensed && !licenseInfo && trialInfo && !trialInfo.isExpired && (
+              <Button variant="outline" onClick={handleShowLicenseScreen} className="border-orange-300 text-orange-600 hover:bg-orange-50">
+                🔑 Ativar Licença
+              </Button>
+            )}
+            <Button onClick={() => openDialog('sinalManual')}>Sinal Manual</Button>
+          </div>
+        </header>
+        
+        <main>
+          {/* Trial Banner */}
+          {isLicensed && !licenseInfo && trialInfo && !trialInfo.isExpired && (
+            <div className="mb-6 p-4 bg-gradient-to-r from-orange-50 to-yellow-50 border border-orange-200 rounded-lg">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="flex items-center justify-center w-10 h-10 bg-orange-100 rounded-full">
+                    <span className="text-lg">🎯</span>
+                  </div>
+                  <div>
+                    <h3 className="font-semibold text-orange-800">
+                      Período de Demonstração Ativo
+                    </h3>
+                    <p className="text-sm text-orange-700">
+                      Você tem {Math.max(0, trialInfo.maxDays - trialInfo.daysUsed)} dias restantes para testar todas as funcionalidades.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <Button 
+                    onClick={handleShowLicenseScreen}
+                    className="bg-orange-600 hover:bg-orange-700 text-white"
+                  >
+                    🔑 Ativar Licença
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+            <TabsList className="grid w-full grid-cols-3">
+              <TabsTrigger value="dashboard" className="flex items-center gap-2">
+                <Activity className="h-4 w-4" />
+                Dashboard
+              </TabsTrigger>
+              <TabsTrigger value="musica" className="flex items-center gap-2">
+                <Music className="h-4 w-4" />
+                Música
+              </TabsTrigger>
+              <TabsTrigger value="horarios" className="flex items-center gap-2">
+                <Calendar className="h-4 w-4" />
+                Horários
+              </TabsTrigger>
+            </TabsList>
+            
+            <TabsContent value="dashboard" className="space-y-6">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <Card>
+                  <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                    <CardTitle className="text-sm font-medium">Hora Atual</CardTitle>
+                    <Clock className="h-4 w-4 text-muted-foreground" />
+                  </CardHeader>
+                  <CardContent>
+                    <div className="text-3xl font-bold">
+                      {currentTime.toLocaleTimeString('pt-BR', { 
+                        hour: '2-digit', 
+                        minute: '2-digit',
+                        second: '2-digit'
+                      })}
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      {currentTime.toLocaleDateString('pt-BR', {
+                        weekday: 'long',
+                        year: 'numeric',
+                        month: 'long',
+                        day: 'numeric'
+                      })}
+                    </p>
+                  </CardContent>
+                </Card>
+                
+                <Card>
+                  <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                    <CardTitle className="text-sm font-medium">Próximo Sinal</CardTitle>
+                    <Bell className="h-4 w-4 text-muted-foreground" />
+                  </CardHeader>
+                  <CardContent>
+                    {nextSignal ? (
+                      <>
+                        <div className="text-2xl font-bold">{nextSignal.schedule.time}</div>
+                        <p className="text-xs text-muted-foreground">
+                          {['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'][nextSignal.schedule.day_of_week]} • 
+                          {nextSignal.countdown <= 60 ? (
+                            <span className="text-red-600 font-semibold">
+                              {nextSignal.countdown > 0 ? ` ${nextSignal.countdown}s` : ' AGORA!'}
+                            </span>
+                          ) : (
+                            ` Em ${nextSignal.timeUntil}`
+                          )}
+                        </p>
+                        <div className="mt-2">
+                          <span className="inline-flex items-center rounded-full bg-primary/10 px-2 py-1 text-xs font-medium text-primary capitalize">
+                            {nextSignal.schedule.folder === 'sinal' ? 'Sinal Principal' : nextSignal.schedule.folder}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="text-2xl font-bold">--:--</div>
+                        <p className="text-xs text-muted-foreground">
+                          Nenhum sinal agendado
+                        </p>
+                        <div className="mt-2">
+                          <span className="inline-flex items-center rounded-full bg-muted px-2 py-1 text-xs font-medium text-muted-foreground">
+                            Sistema Pausado
+                          </span>
+                        </div>
+                      </>
+                    )}
+                  </CardContent>
+                </Card>
+                
+                <Card>
+                  <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                    <CardTitle className="text-sm font-medium">Status do Sistema</CardTitle>
+                    <Activity className="h-4 w-4 text-muted-foreground" />
+                  </CardHeader>
+                  <CardContent>
+                    {currentPlayback?.isPlaying ? (
+                      <>
+                        <div className="text-2xl font-bold text-blue-600">Reproduzindo</div>
+                        <p className="text-xs text-muted-foreground">
+                          {currentPlayback.songTitle}
+                        </p>
+                        <div className="mt-2 flex items-center space-x-2">
+                          <div className="h-2 w-2 bg-blue-500 rounded-full animate-pulse"></div>
+                          <span className="text-xs text-muted-foreground capitalize">
+                            {currentPlayback.type === 'schedule' ? 'Agendamento' : 
+                             currentPlayback.type === 'hymn' ? 'Hino' : 'Manual'}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="text-2xl font-bold text-green-600">Ativo</div>
+                        <p className="text-xs text-muted-foreground">
+                          Sistema funcionando normalmente
+                        </p>
+                        <div className="mt-2 flex items-center space-x-2">
+                          <div className="h-2 w-2 bg-green-500 rounded-full"></div>
+                          <span className="text-xs text-muted-foreground">Online</span>
+                        </div>
+                      </>
+                    )}
+                  </CardContent>
+                </Card>
+              </div>
+
+              {/* Quick Actions */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <Button 
+                  variant="outline" 
+                  className="h-20 flex flex-col gap-2"
+                  onClick={() => openDialog('sinalManual')}
+                >
+                  <Bell className="h-6 w-6" />
+                  <span>Sinal Manual</span>
+                </Button>
+                <Button 
+                  variant="outline" 
+                  className="h-20 flex flex-col gap-2"
+                  onClick={() => openDialog('hinoNacional')}
+                >
+                  <span className="text-lg">🎵</span>
+                  <span>Hino Nacional</span>
+                </Button>
+                <Button 
+                  variant="outline" 
+                  className="h-20 flex flex-col gap-2"
+                  onClick={() => openDialog('hinoColegio')}
+                >
+                  <span className="text-lg">🏫</span>
+                  <span>Hino do Colégio</span>
+                </Button>
+                <Button 
+                  variant="outline" 
+                  className="h-20 flex flex-col gap-2"
+                  onClick={() => openDialog('fundoOracao')}
+                >
+                  <span className="text-lg">🙏</span>
+                  <span>Fundo Oração</span>
+                </Button>
+              </div>
+              
+              {/* Audio Player */}
+              <div className="mt-8">
+                <AudioPlayer isScheduledPlayback={currentPlayback?.type === 'schedule'} />
+              </div>
+            </TabsContent>
+            
+            <TabsContent value="musica">
+              <MusicManager />
+            </TabsContent>
+            
+            <TabsContent value="horarios">
+              <ScheduleManager />
+            </TabsContent>
+            
+          </Tabs>
+        </main>
+
+        {/* Audio Dialogs */}
+        <HinoNacionalDialog
+          open={dialogStates.hinoNacional}
+          onClose={() => closeDialog('hinoNacional')}
+          onMinimize={() => minimizeDialog('hinoNacional', 'Hino Nacional')}
+        />
+        
+        <HinoColegioDialog
+          open={dialogStates.hinoColegio}
+          onClose={() => closeDialog('hinoColegio')}
+          onMinimize={() => minimizeDialog('hinoColegio', 'Hino do Colégio')}
+        />
+        
+        <FundoOracaoDialog
+          open={dialogStates.fundoOracao}
+          onClose={() => closeDialog('fundoOracao')}
+          onMinimize={() => minimizeDialog('fundoOracao', 'Fundo de Oração')}
+        />
+        
+        <SinalManualDialog
+          open={dialogStates.sinalManual}
+          onClose={() => closeDialog('sinalManual')}
+          onMinimize={() => minimizeDialog('sinalManual', 'Sinal Manual')}
+          onForceClose={() => {
+            setDialogStates(prev => ({ ...prev, sinalManual: false }))
+            setAudioPopup({ show: false, title: '', type: null })
+          }}
+        />
+
+        {/* Audio Popup */}
+        <AudioPopup
+          show={audioPopup.show}
+          title={audioPopup.title}
+          onMaximize={maximizeFromPopup}
+          onClose={closePopup}
+        />
+
+        {/* Update Dialog */}
+        {updateDialogState.show && updateDialogState.type && (
+          <UpdateDialog
+            open={updateDialogState.show}
+            type={updateDialogState.type}
+            title={updateDialogState.title}
+            message={updateDialogState.message}
+            detail={updateDialogState.detail}
+            onClose={handleRestartLater}
+            onRestartNow={handleRestartNow}
+            onRestartLater={handleRestartLater}
+          />
+        )}
+
+        {/* Toast Notifications */}
+        <Toaster />
+      </div>
+    </div>
+    </ConfirmDialogProvider>
+  )
+}
+
+export default App

@@ -1,0 +1,38 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(dir:*)",
+      "Bash(ls:*)",
+      "Bash(find:*)",
+      "Bash(npm init:*)",
+      "Bash(npm install:*)",
+      "Bash(mkdir:*)",
+      "Bash(npx tailwindcss init:*)",
+      "Bash(npm run build:main:*)",
+      "Bash(npm run build:*)",
+      "Bash(npm run dev:electron:*)",
+      "Bash(npx electron:*)",
+      "Bash(rm:*)",
+      "Bash(sed:*)",
+      "Bash(npm run dev:vite:*)",
+      "Bash(npm run clean:*)",
+      "Bash(powershell:*)",
+      "Bash(npm run dist:win:*)",
+      "Bash(npm cache clean:*)",
+      "Bash(npm run pack:*)",
+      "Bash(chmod:*)",
+      "Bash(node:*)",
+      "Bash(grep:*)",
+      "Bash(npm uninstall:*)",
+      "Bash(tsc:*)",
+      "Bash(npx tsc:*)",
+      "Bash(npm run dev:*)",
+      "Bash(cp:*)",
+      "Bash(del /s /q dist-main)",
+      "Bash(npm run lint)",
+      "Bash(npm run:*)",
+      "Bash(npm ls:*)"
+    ],
+    "deny": []
+  }
+}
