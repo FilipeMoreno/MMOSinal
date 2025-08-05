@@ -190,7 +190,7 @@ export class TimeService {
     return await this.syncTime()
   }
 
-  public getTimeDifference(): {
+   public getTimeDifference(): {
     hasDifference: boolean
     differenceMinutes: number
     systemTime: Date
@@ -200,8 +200,11 @@ export class TimeService {
     const syncedTime = this.getCurrentTime()
     const differenceMs = systemTime.getTime() - syncedTime.getTime()
     const differenceMinutes = Math.round(differenceMs / 1000 / 60)
+
     return {
-      hasDifference: Math.abs(differenceMinutes) > 1,
+      // --- CORREÇÃO AQUI ---
+      // Alterado de "> 1" para ">= 1" para incluir diferenças de 1 minuto.
+      hasDifference: Math.abs(differenceMinutes) >= 1,
       differenceMinutes: -differenceMinutes,
       systemTime,
       syncedTime
