@@ -14,6 +14,7 @@ import { SinalManualDialog } from './components/SinalManualDialog'
 import { AudioPopup } from './components/AudioPopup'
 import { useRendererAudio } from './hooks/useRendererAudio'
 import { ConfirmDialogProvider } from './hooks/useConfirmDialog'
+import { useSyncedTime } from './hooks/useSyncedTime'
 import { Toaster } from './components/ui/toaster'
 import SettingsPage from './pages/SettingsPage'
 import BackupPage from './pages/BackupPage'
@@ -25,11 +26,12 @@ function App() {
   // Initialize renderer-side audio handler
   useRendererAudio()
   
+  // Use synced time instead of system time
+  const { currentTime, syncStatus, timeDifference, forceSync } = useSyncedTime()
+  
   const [theme, setTheme] = React.useState<'light' | 'dark'>('light')
   const [activeTab, setActiveTab] = React.useState('dashboard')
   const [currentPage, setCurrentPage] = React.useState<'main' | 'settings' | 'backup' | 'shortcuts' | 'about'>('main')
-  
-  const [currentTime, setCurrentTime] = React.useState(new Date())
   const [nextSignal, setNextSignal] = React.useState<{
     schedule: any
     timeUntil: string
@@ -62,10 +64,13 @@ function App() {
 
   const [updateDialogState, setUpdateDialogState] = React.useState<{
     show: boolean;
-    type: 'downloaded' | 'checking' | null; // null means no dialog
+    type: 'downloaded' | 'checking' | 'available' | 'downloading' | 'restarting' | 'no-update' | 'releaseNotes' | null;
     title?: string;
     message?: string;
     detail?: string;
+    version?: string;
+    releaseNotes?: string;
+    progress?: number;
   }>({
     show: false,
     type: null,
@@ -75,13 +80,7 @@ function App() {
   const [licenseInfo, setLicenseInfo] = React.useState<any>(null)
   const [trialInfo, setTrialInfo] = React.useState<any>(null)
 
-  React.useEffect(() => {
-    const timer = setInterval(() => {
-      setCurrentTime(new Date())
-    }, 1000)
-
-    return () => clearInterval(timer)
-  }, [])
+  // Current time is now handled by useSyncedTime hook
 
   // Initial license check
   React.useEffect(() => {
@@ -222,8 +221,13 @@ function App() {
         }
       })
 
+      const removeCurrentVersionNotesListener = window.electronAPI.navigation?.onShowCurrentVersionNotes?.((data: { version: string }) => {
+        handleShowCurrentVersionNotes(data.version)
+      })
+
       return () => {
         removeNavigationListener()
+        removeCurrentVersionNotesListener?.()
       }
     }
   }, [])
@@ -251,18 +255,86 @@ function App() {
 
     const handleUpdateAvailable = (info: any) => {
       setUpdateDialogState(prev => ({ ...prev, show: false, type: null }));
-      // Optionally, show a toast here if needed, as SettingsPage already handles status text
+      // Don't show manual check results here - SettingsPage handles it
     };
 
     const handleUpdateNotAvailable = (info: any) => {
       setUpdateDialogState(prev => ({ ...prev, show: false, type: null }));
-      // Optionally, show a toast here if needed
+      // Don't show manual check results here - SettingsPage handles it
     };
 
     const handleUpdateError = (error: any) => {
       setUpdateDialogState(prev => ({ ...prev, show: false, type: null }));
-      // Optionally, show a toast here if needed
+      // Don't show manual check results here - SettingsPage handles it
     };
+
+    const handleAutoUpdateAvailable = (data: { version: string; releaseDate?: string; releaseName?: string; releaseNotes?: string }) => {
+      // Show dialog for automatic update check results
+      setUpdateDialogState({
+        show: true,
+        type: 'available',
+        title: `Nova Versão Disponível - v${data.version}`,
+        message: 'Uma nova versão do MMOSinal está disponível para download.',
+        detail: 'Baixe a nova versão para acessar as últimas funcionalidades e correções.',
+        version: data.version,
+        releaseNotes: data.releaseNotes
+      })
+    }
+
+    const handleUpdateRestarting = (data: { message: string; detail: string }) => {
+      setUpdateDialogState({
+        show: true,
+        type: 'restarting',
+        message: data.message,
+        detail: data.detail
+      })
+    }
+
+    const handleUpdateDownloadProgress = (progress: any) => {
+      setUpdateDialogState(prev => ({
+        ...prev,
+        type: 'downloading',
+        progress: Math.round(progress.percent),
+        detail: `${Math.round(progress.transferred / 1024 / 1024)} MB de ${Math.round(progress.total / 1024 / 1024)} MB`
+      }))
+    }
+
+    const handleUpdateDownloaded = (info: any) => {
+      setUpdateDialogState(prev => ({ ...prev, show: false, type: null }))
+      // The restart dialog will be shown by handleShowRestartDialog
+    }
+
+    const handleManualUpdateAvailable = (data: { version: string; releaseDate?: string; releaseName?: string; releaseNotes?: string }) => {
+      setUpdateDialogState({
+        show: true,
+        type: 'available',
+        title: `Nova Versão Disponível - v${data.version}`,
+        message: 'Uma nova versão do MMOSinal está disponível para download.',
+        detail: 'Baixe a nova versão para acessar as últimas funcionalidades e correções.',
+        version: data.version,
+        releaseNotes: data.releaseNotes
+      })
+    }
+
+    const handleManualUpdateNotAvailable = (data: { version: string }) => {
+      setUpdateDialogState({
+        show: true,
+        type: 'no-update',
+        title: 'Aplicativo Atualizado',
+        message: 'Você já possui a versão mais recente do aplicativo.',
+        version: data.version
+      })
+    }
+
+    const handleManualUpdateError = (data: { error: string }) => {
+      setUpdateDialogState({
+        show: true,
+        type: 'error',
+        title: 'Erro na Verificação',
+        message: 'Não foi possível verificar por atualizações.',
+        detail: data.error
+      })
+    }
 
     // Listen for update events
     const removeShowRestartDialogListener = window.electronAPI.update?.onShowRestartDialog?.(handleShowRestartDialog)
@@ -270,6 +342,13 @@ function App() {
     const removeUpdateAvailableListener = window.electronAPI.update?.onUpdateAvailable?.(handleUpdateAvailable)
     const removeUpdateNotAvailableListener = window.electronAPI.update?.onUpdateNotAvailable?.(handleUpdateNotAvailable)
     const removeUpdateErrorListener = window.electronAPI.update?.onUpdateError?.(handleUpdateError)
+    const removeAutoUpdateAvailableListener = window.electronAPI.update?.onAutoUpdateAvailable?.(handleAutoUpdateAvailable)
+    const removeUpdateRestartingListener = window.electronAPI.update?.onUpdateRestarting?.(handleUpdateRestarting)
+    const removeUpdateDownloadProgressListener = window.electronAPI.update?.onUpdateDownloadProgress?.(handleUpdateDownloadProgress)
+    const removeUpdateDownloadedListener = window.electronAPI.update?.onUpdateDownloaded?.(handleUpdateDownloaded)
+    const removeManualUpdateAvailableListener = window.electronAPI.update?.onManualUpdateAvailable?.(handleManualUpdateAvailable)
+    const removeManualUpdateNotAvailableListener = window.electronAPI.update?.onManualUpdateNotAvailable?.(handleManualUpdateNotAvailable)
+    const removeManualUpdateErrorListener = window.electronAPI.update?.onManualUpdateError?.(handleManualUpdateError)
 
     return () => {
       // Cleanup listeners if available
@@ -278,6 +357,13 @@ function App() {
       removeUpdateAvailableListener?.()
       removeUpdateNotAvailableListener?.()
       removeUpdateErrorListener?.()
+      removeAutoUpdateAvailableListener?.()
+      removeUpdateRestartingListener?.()
+      removeUpdateDownloadProgressListener?.()
+      removeUpdateDownloadedListener?.()
+      removeManualUpdateAvailableListener?.()
+      removeManualUpdateNotAvailableListener?.()
+      removeManualUpdateErrorListener?.()
     }
   }, [])
 
@@ -381,6 +467,98 @@ function App() {
 
   const handleRestartLater = () => {
     setUpdateDialogState(prev => ({ ...prev, show: false }))
+  }
+
+  const handleDownloadUpdate = async () => {
+    if (!window.electronAPI?.update) return
+
+    try {
+      setUpdateDialogState(prev => ({
+        ...prev,
+        type: 'downloading',
+        title: 'Baixando Atualização...',
+        message: 'A nova versão está sendo baixada. Por favor, aguarde.',
+        progress: 0
+      }))
+
+      await window.electronAPI.update.downloadUpdate()
+    } catch (error) {
+      console.error('Error downloading update:', error)
+      setUpdateDialogState(prev => ({ ...prev, show: false }))
+    }
+  }
+
+  const handleViewReleaseNotes = () => {
+    setUpdateDialogState(prev => ({
+      ...prev,
+      type: 'releaseNotes'
+    }))
+  }
+
+  const handleCloseDialog = () => {
+    setUpdateDialogState(prev => ({ ...prev, show: false, type: null }))
+  }
+
+  const handleShowCurrentVersionNotes = async (version: string) => {
+    // Load changelog content for current version
+    const changelogContent = await loadCurrentVersionChangelog(version)
+    
+    setUpdateDialogState({
+      show: true,
+      type: 'releaseNotes',
+      title: `Notas da Versão ${version}`,
+      version: version,
+      releaseNotes: changelogContent
+    })
+  }
+
+  const loadCurrentVersionChangelog = async (version: string): Promise<string> => {
+    try {
+      if (window.electronAPI?.getCurrentChangelog) {
+        const result = await window.electronAPI.getCurrentChangelog()
+        
+        if (result.success && result.content) {
+          return result.content
+        }
+      }
+    } catch (error) {
+      console.error('Error loading changelog:', error)
+    }
+    
+    // Fallback content if CHANGELOG.md is not available or version not found
+    return `**Versão ${version} - MMOSinal**
+
+**🎯 Funcionalidades Principais**
+
+• **System Tray**: Execução em background na bandeja do Windows
+• **Modo Aleatório**: Reprodução aleatória de músicas
+• **Verificação Automática**: Busca atualizações automaticamente na inicialização
+• **Configurações Aprimoradas**: Auto-start funcional e minimizar para bandeja
+
+**🔧 Correções Implementadas**
+
+• **Sistema de Áudio**: Carregamento inicial e continuidade perfeita corrigidos
+• **Detecção de Versão**: Comparação inteligente de versões disponíveis
+• **Notas de Lançamento**: Remoção automática de tags HTML
+• **Feedback de Reinicialização**: Loading visual durante atualizações
+
+**💡 Melhorias na Interface**
+
+• **Dialogs Profissionais**: 7 tipos diferentes de dialogs de atualização
+• **Visual Feedback**: Cards coloridos, ícones contextuais, progress bars
+• **Menu Funcional**: "Arquivo > Verificar Atualização" completamente funcional
+• **UX Aprimorada**: Usuario sempre informado sobre o progresso
+
+**🚀 Sistema de Atualização**
+
+• **Fluxo Completo**: Verificação → Download → Instalação → Reinicialização
+• **Eventos Separados**: Tratamento diferenciado para updates manuais vs automáticos
+• **Error Handling**: Tratamento robusto de erros de conexão/servidor
+• **Auto-Recovery**: Sistema resiliente a falhas de rede
+
+**📋 Status**
+
+Esta versão representa um sistema de atualização completamente refeito e profissional, oferecendo uma experiência de usuário moderna e confiável.`
   }
 
   const handleShowLicenseScreen = () => {
@@ -533,7 +711,20 @@ function App() {
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <Card>
                   <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                    <CardTitle className="text-sm font-medium">Hora Atual</CardTitle>
+                    <CardTitle className="text-sm font-medium flex items-center gap-2">
+                      Hora Atual
+                      {syncStatus && (
+                        <div className="flex items-center gap-1">
+                          {syncStatus.isSynced ? (
+                            <div className="h-2 w-2 bg-green-500 rounded-full" title="Horário sincronizado online" />
+                          ) : syncStatus.isOnline ? (
+                            <div className="h-2 w-2 bg-yellow-500 rounded-full animate-pulse" title="Sincronizando..." />
+                          ) : (
+                            <div className="h-2 w-2 bg-gray-400 rounded-full" title="Usando horário do sistema" />
+                          )}
+                        </div>
+                      )}
+                    </CardTitle>
                     <Clock className="h-4 w-4 text-muted-foreground" />
                   </CardHeader>
                   <CardContent>
@@ -552,6 +743,16 @@ function App() {
                         day: 'numeric'
                       })}
                     </p>
+                    {timeDifference && timeDifference.hasDifference && (
+                      <p className="text-xs text-orange-600 mt-1">
+                        ⚠️ Horário do sistema com diferença de {timeDifference.differenceMinutes} min
+                      </p>
+                    )}
+                    {syncStatus && syncStatus.isSynced && (
+                      <p className="text-xs text-green-600 mt-1">
+                        ✓ Sincronizado (±{Math.abs(syncStatus.offsetMinutes)} min)
+                      </p>
+                    )}
                   </CardContent>
                 </Card>
                 
@@ -730,9 +931,14 @@ function App() {
             title={updateDialogState.title}
             message={updateDialogState.message}
             detail={updateDialogState.detail}
-            onClose={handleRestartLater}
+            version={updateDialogState.version}
+            releaseNotes={updateDialogState.releaseNotes}
+            progress={updateDialogState.progress}
+            onClose={handleCloseDialog}
             onRestartNow={handleRestartNow}
             onRestartLater={handleRestartLater}
+            onDownload={handleDownloadUpdate}
+            onViewReleaseNotes={handleViewReleaseNotes}
           />
         )}
 

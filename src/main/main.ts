@@ -9,8 +9,12 @@ import { schedulerService } from './services/schedulerService'
 import { backupService } from './services/backupService'
 import { UpdateService } from './services/updateService'
 import { LicenseService } from './services/licenseService'
+import { timeService } from './services/timeService'
+import { ErrorLogger, createError, ERROR_CODES } from '../shared/errorCodes'
 
-const licenseService = new LicenseService()
+// --- MUDANÇA IMPORTANTE (Passo 1) ---
+// Declaramos a variável aqui, mas não a inicializamos ainda.
+let licenseService: LicenseService | null = null;
 
 
 let mainWindow: BrowserWindow | null = null
@@ -110,8 +114,8 @@ const createTray = (): void => {
               content: 'Não há sinais programados no momento'
             })
           }
-        } catch (error) {
-          console.error('Error getting next schedule:', error)
+        } catch (error: any) {
+          ErrorLogger.warning('Error getting next schedule for tray', { error: error.message }, 'main.createTray')
         }
       }
     },
@@ -125,8 +129,8 @@ const createTray = (): void => {
             title: 'Estado dos Agendamentos',
             content: `${count.active} ativos de ${count.total} total\nAgendamentos: ${autoStart ? 'Ativados' : 'Desativados'}`
           })
-        } catch (error) {
-          console.error('Error getting schedule count:', error)
+        } catch (error: any) {
+          ErrorLogger.warning('Error getting schedule count for tray', { error: error.message }, 'main.createTray')
         }
       }
     },
@@ -165,7 +169,7 @@ const createTray = (): void => {
     }
   })
   
-  console.log('System tray created successfully')
+  ErrorLogger.success('System tray created successfully', null, 'main.createTray')
 }
 
 // Função para criar menu customizado
@@ -195,20 +199,48 @@ const createMenu = (): void => {
           click: async () => {
             if (updateService) {
               try {
-                const hasUpdate = await updateService.checkForUpdates()
-                if (hasUpdate) {
-                  // Send event to renderer to show custom dialog
-                  mainWindow!.webContents.send('update-available')
+                // Send checking event first
+                mainWindow!.webContents.send('update-checking')
+                
+                const result = await updateService.checkForUpdates()
+                
+                if (result.success && result.updateAvailable) {
+                  // Send update available event with details
+                  mainWindow!.webContents.send('manual-update-available', {
+                    version: result.version,
+                    releaseDate: result.releaseDate,
+                    releaseName: result.releaseName,
+                    releaseNotes: result.releaseNotes
+                  })
+                } else if (result.success && !result.updateAvailable) {
+                  // Send no update available event
+                  mainWindow!.webContents.send('manual-update-not-available', {
+                    version: result.version
+                  })
                 } else {
-                  // Send event to renderer to show no update dialog
-                  mainWindow!.webContents.send('update-not-available')
+                  // Send error event
+                  mainWindow!.webContents.send('manual-update-error', {
+                    error: result.error || 'Erro desconhecido'
+                  })
                 }
               } catch (error) {
                 console.error('Error checking for updates:', error)
-                // Send event to renderer to show error dialog
-                const errorMessage = error instanceof Error ? error.message : 'Unknown error'
-                mainWindow!.webContents.send('update-error', errorMessage)
+                const errorMessage = error instanceof Error ? error.message : 'Erro desconhecido'
+                mainWindow!.webContents.send('manual-update-error', {
+                  error: errorMessage
+                })
               }
+            }
+          }
+        },
+        {
+          label: 'Notas da Versão Atual',
+          click: () => {
+            if (mainWindow && mainWindow.webContents) {
+              const currentVersion = app.getVersion()
+              mainWindow.webContents.send('show-current-version-notes', {
+                version: currentVersion
+              })
             }
           }
         },
@@ -390,11 +422,17 @@ app.whenReady().then(async () => {
 
   // Initialize database
   try {
+    // --- MUDANÇA IMPORTANTE ---
+    // A inicialização da base de dados é a PRIMEIRA COISA a acontecer.
     await database.initialize()
     console.log('Database initialized successfully')
   } catch (error) {
     console.error('Failed to initialize database:', error)
   }
+
+  // --- MUDANÇA IMPORTANTE (Passo 2) ---
+  // Agora que a base de dados está pronta, podemos inicializar os serviços.
+  licenseService = new LicenseService();
 
   // Create music folders
   createMusicFolders()
@@ -434,7 +472,7 @@ app.whenReady().then(async () => {
   }
 
   // Check license status on app start
-  if (!licenseService.isLicensed()) {
+  if (licenseService && !licenseService.isLicensed()) {
     console.log('Application is not licensed. Showing license prompt.')
     // You might want to show a specific window/dialog here
     // For now, we'll just log and let the UI handle it.
@@ -487,6 +525,7 @@ app.on('before-quit', async (event) => {
     schedulerService.cleanup()
     audioService.cleanup()
     backupService.stopAutoBackup()
+    timeService.cleanup()
 
     // 2. Create exit backup (if enabled)
     await backupService.createExitBackup()
@@ -511,6 +550,44 @@ app.on('before-quit', async (event) => {
 // IPC handlers for database operations
 ipcMain.handle('get-app-version', () => {
   return app.getVersion()
+})
+
+ipcMain.handle('get-current-changelog', async () => {
+  try {
+    const changelogPath = join(__dirname, '../../CHANGELOG.md')
+    if (existsSync(changelogPath)) {
+      const changelogContent = await fs.promises.readFile(changelogPath, 'utf-8')
+      const currentVersion = app.getVersion()
+      
+      // Extract content for current version
+      const versionRegex = new RegExp(`## \\[${currentVersion}\\]([\\s\\S]*?)(?=## \\[|$)`, 'i')
+      const match = changelogContent.match(versionRegex)
+      
+      if (match && match[1]) {
+        return {
+          success: true,
+          content: match[1].trim()
+        }
+      } else {
+        // If version not found in changelog, return a generic message
+        return {
+          success: false,
+          error: 'Versão não encontrada no changelog'
+        }
+      }
+    } else {
+      return {
+        success: false,
+        error: 'Arquivo CHANGELOG.md não encontrado'
+      }
+    }
+  } catch (error) {
+    console.error('Error reading changelog:', error)
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Erro desconhecido'
+    }
+  }
 })
 
 // Auto launch functionality
@@ -622,7 +699,13 @@ ipcMain.handle('db-set-setting', (_, key: string, value: string) => {
 })
 
 ipcMain.handle('db-get-all-settings', () => {
-  return database.getAllSettings()
+  const settings = database.getAllSettings()
+  // Convert array of {key, value} to object with key-value pairs
+  const settingsObject: Record<string, string> = {}
+  settings.forEach(setting => {
+    settingsObject[setting.key] = setting.value
+  })
+  return settingsObject
 })
 
 // Songs
@@ -1101,23 +1184,27 @@ ipcMain.handle('backup-delete', async (_, filePath: string) => {
   return await backupService.deleteBackup(filePath)
 })
 
+ipcMain.handle('backup-export', async (_, fileName: string) => {
+  return await backupService.exportBackup(fileName)
+})
+
 // License operations
 ipcMain.handle('license-validate', async (_, key: string) => {
-  return licenseService.validateLicense(key)
+  return licenseService!.validateLicense(key)
 })
 
 ipcMain.handle('license-activate', async (_, key: string, customerInfo?: { name: string; email: string; company?: string }) => {
-  return licenseService.activateLicense(key, customerInfo)
+  return licenseService!.activateLicense(key, customerInfo)
 })
 
 ipcMain.handle('license-deactivate', () => {
-  return licenseService.deactivateLicense()
+  return licenseService!.deactivateLicense()
 })
 
 ipcMain.handle('license-get-status', () => {
-  const isLicensed = licenseService.isLicensed()
-  const licenseInfo = licenseService.getActivatedLicenseInfo()
-  const trialInfo = licenseService.getTrialInfo()
+  const isLicensed = licenseService!.isLicensed()
+  const licenseInfo = licenseService!.getActivatedLicenseInfo()
+  const trialInfo = licenseService!.getTrialInfo()
   
   return {
     licensed: isLicensed,
@@ -1131,8 +1218,8 @@ ipcMain.handle('license-get-status', () => {
 })
 
 ipcMain.handle('license-get-info', () => {
-  const licenseInfo = licenseService.getActivatedLicenseInfo()
-  const activatedKey = licenseService.getActivatedLicense()
+  const licenseInfo = licenseService!.getActivatedLicenseInfo()
+  const activatedKey = licenseService!.getActivatedLicense()
   
   return {
     licenseInfo,
@@ -1143,15 +1230,15 @@ ipcMain.handle('license-get-info', () => {
 })
 
 ipcMain.handle('license-get-trial-info', () => {
-  return licenseService.getTrialInfo()
+  return licenseService!.getTrialInfo()
 })
 
 ipcMain.handle('license-has-feature', (_, feature: string) => {
-  return licenseService.hasFeature(feature)
+  return licenseService!.hasFeature(feature)
 })
 
 ipcMain.handle('license-generate-report', () => {
-  return licenseService.generateLicenseReport()
+  return licenseService!.generateLicenseReport()
 })
 
 ipcMain.handle('backup-start-auto', () => {
@@ -1194,3 +1281,20 @@ ipcMain.handle('update-get-status', () => {
   return updateService.getUpdateStatus()
 })
 
+// Time Service operations
+ipcMain.handle('time-get-current', () => {
+  return timeService.getCurrentTime().toISOString()
+})
+
+ipcMain.handle('time-get-sync-status', () => {
+  return timeService.getSyncStatus()
+})
+
+ipcMain.handle('time-force-sync', async () => {
+  const success = await timeService.forceSyncTime()
+  return { success }
+})
+
+ipcMain.handle('time-get-difference', () => {
+  return timeService.getTimeDifference()
+})

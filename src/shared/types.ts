@@ -74,3 +74,18 @@ export interface NextSignal {
   timeUntil: string
   countdown: number // seconds
 }
+
+// Error handling types
+export interface StandardError {
+  code: string
+  message: string
+  details?: any
+  context?: string
+  timestamp?: string
+}
+
+export interface APIResponse<T = any> {
+  success: boolean
+  data?: T
+  error?: StandardError
+}

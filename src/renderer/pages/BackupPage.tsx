@@ -1,5 +1,5 @@
 import React from 'react'
-import { ArrowLeft, Download, Upload, Settings, Trash2, RefreshCw, Calendar, Clock, HardDrive } from 'lucide-react'
+import { ArrowLeft, Download, Upload, Settings, Trash2, RefreshCw, Calendar, Clock, HardDrive, Share } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Button } from '../components/ui/button'
 import { Switch } from '../components/ui/switch'
@@ -232,6 +232,37 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
       }
     })
   }
+
+  const handleExportBackup = async (fileName: string) => {
+    if (!window.electronAPI?.backup) return;
+
+    try {
+      setLoading(true);
+      const result = await window.electronAPI.backup.export(fileName);
+      if (result.success) {
+        toast({
+          title: "Backup Exportado",
+          description: "O backup foi exportado com sucesso.",
+          variant: "success",
+        });
+      } else {
+        toast({
+          title: "Erro ao Exportar",
+          description: `Ocorreu um erro ao exportar o backup: ${result.error}`,
+          variant: "destructive",
+        });
+      }
+    } catch (error) {
+      toast({
+        title: "Erro ao Exportar",
+        description: "Ocorreu um erro inesperado ao exportar o backup.",
+        variant: "destructive",
+      });
+      console.error('Error exporting backup:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const confirmRestoreBackup = async () => {
     if (!window.electronAPI?.backup || !restoreDialog.backupPath) return
@@ -519,6 +550,14 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
                             </div>
                           </div>
                           <div className="flex gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleExportBackup(backup.name)}
+                            >
+                              <Share className="h-4 w-4 mr-2" />
+                              Exportar
+                            </Button>
                             <Button
                               variant="outline"
                               size="sm"

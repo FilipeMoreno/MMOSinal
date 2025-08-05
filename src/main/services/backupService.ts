@@ -541,6 +541,39 @@ export class BackupService {
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
   }
+
+  async exportBackup(fileName: string): Promise<{ success: boolean; error?: string }> {
+    try {
+      const backupPath = this.getBackupPath()
+      const filePath = join(backupPath, fileName)
+
+      if (!existsSync(filePath)) {
+        return { success: false, error: 'Backup file not found' }
+      }
+
+      const result = await dialog.showSaveDialog({
+        title: 'Exportar Backup',
+        defaultPath: fileName,
+        filters: [
+          { name: 'Backup MMOSinal', extensions: ['mmosinal'] },
+          { name: 'Todos os arquivos', extensions: ['*'] }
+        ]
+      })
+
+      if (result.canceled || !result.filePath) {
+        return { success: false, error: 'Exportação cancelada pelo usuário' }
+      }
+
+      const backupContent = readFileSync(filePath)
+      writeFileSync(result.filePath, backupContent)
+
+      console.log(`Backup exported successfully to: ${result.filePath}`)
+      return { success: true }
+    } catch (error) {
+      console.error(`Error exporting backup ${fileName}:`, error)
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+    }
+  }
 }
 
 // Export singleton instance

@@ -6,17 +6,19 @@ import { Card, CardContent } from './ui/card'
 
 interface UpdateDialogProps {
   open: boolean
-  type: 'downloaded' | 'checking' | 'releaseNotes' | 'error' | 'available' | 'downloading'
+  type: 'downloaded' | 'checking' | 'releaseNotes' | 'error' | 'available' | 'downloading' | 'restarting' | 'no-update'
   title?: string
   message?: string
   detail?: string
   progress?: number
   version?: string
+  releaseNotes?: string
   onClose: () => void
   onRestartNow?: () => void
   onRestartLater?: () => void
   onDownload?: () => void
   onCancel?: () => void
+  onViewReleaseNotes?: () => void
 }
 
 export function UpdateDialog({
@@ -27,11 +29,13 @@ export function UpdateDialog({
   detail,
   progress,
   version,
+  releaseNotes,
   onClose,
   onRestartNow,
   onRestartLater,
   onDownload,
-  onCancel
+  onCancel,
+  onViewReleaseNotes
 }: UpdateDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onClose}>
@@ -149,6 +153,20 @@ export function UpdateDialog({
               </CardContent>
             </Card>
 
+            {releaseNotes && (
+              <div className="pt-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={onViewReleaseNotes}
+                  className="w-full text-orange-600 hover:text-orange-700 hover:bg-orange-50"
+                >
+                  <Info className="h-3 w-3 mr-1" />
+                  Ver Notas de Lançamento
+                </Button>
+              </div>
+            )}
+
             <div className="flex gap-3 pt-4">
               <Button
                 variant="outline"
@@ -263,21 +281,89 @@ export function UpdateDialog({
           </>
         )}
 
+        {/* Restarting Dialog */}
+        {type === 'restarting' && (
+          <>
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <RefreshCw className="h-5 w-5 animate-spin text-blue-600" />
+                {title || 'Reiniciando Aplicativo...'}
+              </DialogTitle>
+              <DialogDescription>
+                {message || 'O aplicativo está sendo reiniciado para aplicar a atualização.'}
+              </DialogDescription>
+            </DialogHeader>
+
+            <Card className="bg-blue-50 border-blue-200">
+              <CardContent className="p-4">
+                <div className="flex items-center justify-center py-6">
+                  <div className="text-center space-y-3">
+                    <RefreshCw className="h-8 w-8 animate-spin text-blue-600 mx-auto" />
+                    <p className="text-sm text-blue-700 font-medium">
+                      {detail || 'Por favor, aguarde enquanto o aplicativo reinicia com a nova versão.'}
+                    </p>
+                    <p className="text-xs text-blue-600">
+                      Não feche esta janela...
+                    </p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </>
+        )}
+
+        {/* No Update Available Dialog */}
+        {type === 'no-update' && (
+          <>
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <CheckCircle className="h-5 w-5 text-green-600" />
+                {title || 'Aplicativo Atualizado'}
+              </DialogTitle>
+              <DialogDescription>
+                {message || 'Você já possui a versão mais recente do aplicativo.'}
+              </DialogDescription>
+            </DialogHeader>
+
+            <Card className="bg-green-50 border-green-200">
+              <CardContent className="p-4">
+                <div className="flex items-start gap-3">
+                  <div className="flex-shrink-0 p-2 bg-green-100 rounded-full">
+                    <CheckCircle className="h-4 w-4 text-green-600" />
+                  </div>
+                  <div className="flex-1">
+                    <p className="text-sm text-green-800 font-medium mb-1">
+                      Versão Atual: {version}
+                    </p>
+                    <p className="text-xs text-green-700">
+                      {detail || 'Seu aplicativo está sempre atualizado com as últimas funcionalidades e correções de segurança.'}
+                    </p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            <div className="flex justify-end pt-4">
+              <Button onClick={onClose}>Fechar</Button>
+            </div>
+          </>
+        )}
+
         {/* Release Notes Dialog */}
         {type === 'releaseNotes' && (
           <>
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
                 <Info className="h-5 w-5 text-blue-600" />
-                {title || 'Notas de Lançamento'}
+                {title || `Notas de Lançamento${version ? ` - v${version}` : ''}`}
               </DialogTitle>
             </DialogHeader>
             
             <div className="max-h-96 overflow-y-auto">
               <DialogDescription className="text-sm">
-                {message ? (
-                  <div className="space-y-2">
-                    {message.split('\n').map((line, index) => (
+                {releaseNotes ? (
+                  <div className="space-y-2 whitespace-pre-wrap">
+                    {releaseNotes.split('\n').map((line, index) => (
                       <p key={index} className="leading-relaxed">
                         {line || <br />}
                       </p>

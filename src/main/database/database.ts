@@ -4,7 +4,7 @@ import { join } from 'path'
 import { readFileSync } from 'fs'
 import { v4 as uuidv4 } from 'uuid'
 import type { Song, Schedule, Hymn, Setting, ExecutionLog } from '../../shared/types'
-// import { ErrorLogger, createError, ERROR_CODES } from '../shared/errorCodes'
+import { ErrorLogger, createError, ERROR_CODES } from '../../shared/errorCodes'
 
 export class DatabaseManager {
   private db: any
@@ -34,10 +34,10 @@ export class DatabaseManager {
       
       this.isInitialized = true
       
-      console.log('Database initialized successfully')
+      ErrorLogger.success('Database initialized successfully', null, 'DatabaseManager.initialize')
     } catch (error: any) {
-      console.error('Failed to initialize database:', error)
-      throw error
+      ErrorLogger.log(ERROR_CODES.DATABASE.CONNECTION.INIT_FAILED, { error: error.message }, 'DatabaseManager.initialize')
+      throw createError(ERROR_CODES.DATABASE.CONNECTION.INIT_FAILED, { originalError: error.message }, 'DatabaseManager.initialize')
     }
   }
 
@@ -47,12 +47,12 @@ export class DatabaseManager {
       const hasColumn = this.checkColumnExists('schedules', 'duration_seconds')
       if (!hasColumn) {
         this.db.exec('ALTER TABLE schedules ADD COLUMN duration_seconds INTEGER DEFAULT 10')
-        console.log('Migration: Added duration_seconds column to schedules table')
+        ErrorLogger.success('Migration: Added duration_seconds column to schedules table', null, 'DatabaseManager.runMigrations')
       }
 
       
-    } catch (error) {
-      console.error('Error running migrations:', error)
+    } catch (error: any) {
+      ErrorLogger.warning('Error running migrations', { error: error.message }, 'DatabaseManager.runMigrations')
       // Não lance erro para não quebrar a inicialização
     }
   }
@@ -61,8 +61,8 @@ export class DatabaseManager {
     try {
       const result = this.db.prepare(`PRAGMA table_info(${tableName})`).all()
       return result.some((column: any) => column.name === columnName)
-    } catch (error) {
-      console.error(`Error checking column ${columnName} in table ${tableName}:`, error)
+    } catch (error: any) {
+      ErrorLogger.warning(`Error checking column ${columnName} in table ${tableName}`, { error: error.message }, 'DatabaseManager.checkColumnExists')
       return false
     }
   }
@@ -104,8 +104,8 @@ export class DatabaseManager {
     try {
       const deleteStmt = this.db.prepare('DELETE FROM settings WHERE key = ?')
       deleteStmt.run(`song_position_${id}`)
-    } catch (error) {
-      console.error('Error deleting song position setting:', error)
+    } catch (error: any) {
+      ErrorLogger.warning('Error deleting song position setting', { songId: id, error: error.message }, 'DatabaseManager.deleteSong')
     }
   }
 
@@ -119,15 +119,15 @@ export class DatabaseManager {
     try {
       // Validate input parameters
       if (typeof schedule.day_of_week !== 'number' || schedule.day_of_week < 0 || schedule.day_of_week > 6) {
-        throw new Error(`Invalid day_of_week: ${schedule.day_of_week}`)
+        throw createError(ERROR_CODES.SCHEDULER.SYSTEM.INVALID_DAY_OF_WEEK, { day_of_week: schedule.day_of_week }, 'DatabaseManager.createSchedule')
       }
       
       if (!schedule.time || !/^([01]?[0-9]|2[0-3]):[0-5][0-9]$/.test(schedule.time)) {
-        throw new Error(`Invalid time format: ${schedule.time}`)
+        throw createError(ERROR_CODES.SCHEDULER.SYSTEM.INVALID_TIME_FORMAT, { time: schedule.time }, 'DatabaseManager.createSchedule')
       }
 
       if (!schedule.folder) {
-        throw new Error(`Invalid folder: ${schedule.folder}`)
+        throw createError(ERROR_CODES.DATABASE.CREATE.SCHEDULE_INVALID_PARAMS, { folder: schedule.folder }, 'DatabaseManager.createSchedule')
       }
 
       const id = uuidv4()
@@ -140,11 +140,14 @@ export class DatabaseManager {
       
       stmt.run(id, schedule.day_of_week, schedule.time, schedule.folder, schedule.duration_seconds || 10, schedule.is_active ? 1 : 0, now)
       
-      console.log('Schedule created successfully', { id, folder: schedule.folder, time: schedule.time })
+      ErrorLogger.success('Schedule created successfully', { id, folder: schedule.folder, time: schedule.time }, 'DatabaseManager.createSchedule')
       return { ...schedule, id, created_at: now }
     } catch (error: any) {
-      console.error('Error creating schedule:', error)
-      throw error
+      if (error.code && error.code.startsWith('DB-') || error.code && error.code.startsWith('SCH-')) {
+        throw error // Re-throw standardized errors
+      }
+      ErrorLogger.log(ERROR_CODES.DATABASE.CREATE.SCHEDULE_INVALID_PARAMS, { error: error.message }, 'DatabaseManager.createSchedule')
+      throw createError(ERROR_CODES.DATABASE.CREATE.SCHEDULE_INVALID_PARAMS, { originalError: error.message }, 'DatabaseManager.createSchedule')
     }
   }
 
@@ -272,10 +275,10 @@ export class DatabaseManager {
         DELETE FROM sqlite_sequence WHERE name IN ('songs', 'schedules', 'hymns', 'execution_log');
       `)
       
-      console.log('All database data has been reset')
-    } catch (error) {
-      console.error('Error resetting database data:', error)
-      throw error
+      ErrorLogger.success('All database data has been reset', null, 'DatabaseManager.resetAllData')
+    } catch (error: any) {
+      ErrorLogger.log(ERROR_CODES.DATABASE.CONNECTION.SQLITE_ERROR, { error: error.message }, 'DatabaseManager.resetAllData')
+      throw createError(ERROR_CODES.DATABASE.CONNECTION.SQLITE_ERROR, { originalError: error.message }, 'DatabaseManager.resetAllData')
     }
   }
 
@@ -284,8 +287,8 @@ export class DatabaseManager {
     try {
       const deleteStmt = this.db.prepare('DELETE FROM settings WHERE key = ?')
       deleteStmt.run(`folder_display_${folderName}`)
-    } catch (error) {
-      console.error('Error deleting folder display setting:', error)
+    } catch (error: any) {
+      ErrorLogger.warning('Error deleting folder display setting', { folderName, error: error.message }, 'DatabaseManager.deleteFolderDisplaySetting')
     }
   }
 
@@ -293,9 +296,9 @@ export class DatabaseManager {
     try {
       const updateSongsStmt = this.db.prepare('UPDATE songs SET folder = ? WHERE folder = ?')
       updateSongsStmt.run(newName, oldName)
-    } catch (error) {
-      console.error('Error updating songs folder name:', error)
-      throw error
+    } catch (error: any) {
+      ErrorLogger.log(ERROR_CODES.DATABASE.UPDATE.SCHEDULE_NOT_FOUND, { oldName, newName, error: error.message }, 'DatabaseManager.updateSongsFolderName')
+      throw createError(ERROR_CODES.DATABASE.UPDATE.SCHEDULE_NOT_FOUND, { originalError: error.message }, 'DatabaseManager.updateSongsFolderName')
     }
   }
 

@@ -50,12 +50,27 @@ export class UpdateService {
       })
 
       autoUpdater.on('update-available', (info) => {
+        // Check if this is actually a newer version
+        const currentVersion = app.getVersion()
+        const isNewer = this.isVersionNewer(currentVersion, info.version)
+        
+        if (!isNewer) {
+          console.log('ℹ️ Available version is not newer than current:', {
+            current: currentVersion,
+            available: info.version
+          })
+          this.isUpdateAvailable = false
+          this.updateInfo = null
+          this.sendToRenderer('update-not-available', { version: currentVersion })
+          return
+        }
+        
         this.isUpdateAvailable = true
         this.updateInfo = {
           version: info.version,
           releaseDate: info.releaseDate || undefined,
           releaseName: info.releaseName || undefined,
-          releaseNotes: typeof info.releaseNotes === 'string' ? info.releaseNotes : undefined
+          releaseNotes: typeof info.releaseNotes === 'string' ? this.cleanReleaseNotes(info.releaseNotes) : undefined
         }
         
         console.log('✅ Update available:', {
@@ -141,6 +156,51 @@ export class UpdateService {
     return 'Erro desconhecido na atualização'
   }
 
+  // Helper method to clean HTML tags from release notes
+  private cleanReleaseNotes(releaseNotes: string): string {
+    if (!releaseNotes) return ''
+    
+    // Remove HTML tags but preserve line breaks
+    return releaseNotes
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/p>/gi, '\n')
+      .replace(/<p[^>]*>/gi, '')
+      .replace(/<h[1-6][^>]*>/gi, '\n\n**')
+      .replace(/<\/h[1-6]>/gi, '**\n')
+      .replace(/<li[^>]*>/gi, '• ')
+      .replace(/<\/li>/gi, '\n')
+      .replace(/<ul[^>]*>|<\/ul>/gi, '\n')
+      .replace(/<ol[^>]*>|<\/ol>/gi, '\n')
+      .replace(/<strong[^>]*>/gi, '**')
+      .replace(/<\/strong>/gi, '**')
+      .replace(/<em[^>]*>/gi, '*')
+      .replace(/<\/em>/gi, '*')
+      .replace(/<[^>]*>/g, '') // Remove any remaining HTML tags
+      .replace(/\n{3,}/g, '\n\n') // Replace multiple line breaks with double
+      .trim()
+  }
+
+  // Helper method to compare versions
+  private isVersionNewer(currentVersion: string, availableVersion: string): boolean {
+    // Remove 'v' prefix if present
+    const current = currentVersion.replace(/^v/, '')
+    const available = availableVersion.replace(/^v/, '')
+    
+    const currentParts = current.split('.').map(Number)
+    const availableParts = available.split('.').map(Number)
+    
+    // Ensure both have same number of parts
+    while (currentParts.length < availableParts.length) currentParts.push(0)
+    while (availableParts.length < currentParts.length) availableParts.push(0)
+    
+    for (let i = 0; i < currentParts.length; i++) {
+      if (availableParts[i] > currentParts[i]) return true
+      if (availableParts[i] < currentParts[i]) return false
+    }
+    
+    return false // Versions are equal
+  }
+
   private sendToRenderer(channel: string, data?: any) {
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.webContents.send(channel, data)
@@ -182,13 +242,25 @@ export class UpdateService {
       const result = await autoUpdater.checkForUpdates()
       
       if (result && result.updateInfo) {
+        // Check if this is actually a newer version
+        const currentVersion = app.getVersion()
+        const isNewer = this.isVersionNewer(currentVersion, result.updateInfo.version)
+        
+        if (!isNewer) {
+          return {
+            success: true,
+            updateAvailable: false,
+            version: currentVersion
+          }
+        }
+        
         return {
           success: true,
           updateAvailable: true,
           version: result.updateInfo.version,
           releaseDate: result.updateInfo.releaseDate || undefined,
           releaseName: result.updateInfo.releaseName || undefined,
-          releaseNotes: typeof result.updateInfo.releaseNotes === 'string' ? result.updateInfo.releaseNotes : undefined
+          releaseNotes: typeof result.updateInfo.releaseNotes === 'string' ? this.cleanReleaseNotes(result.updateInfo.releaseNotes) : undefined
         }
       } else {
         return {
@@ -241,9 +313,23 @@ export class UpdateService {
 
       console.log('🔄 Installing update and restarting application...')
       
-      // Give a small delay to allow UI to update
+      // Send restart loading state to renderer
+      this.sendToRenderer('update-restarting', {
+        message: 'Preparando reinicialização...',
+        detail: 'O aplicativo será fechado em alguns segundos.'
+      })
+      
+      // Give time for UI to show the loading state
       setTimeout(() => {
-        autoUpdater.quitAndInstall(true, true)
+        this.sendToRenderer('update-restarting', {
+          message: 'Instalando atualização...',
+          detail: 'Por favor, aguarde alguns segundos.'
+        })
+        
+        // Actually restart after UI feedback
+        setTimeout(() => {
+          autoUpdater.quitAndInstall(true, true)
+        }, 2000)
       }, 1000)
       
       return { success: true }
@@ -268,10 +354,23 @@ export class UpdateService {
       setTimeout(async () => {
         console.log('🔄 Auto-checking for updates...')
         try {
-          await this.checkForUpdates()
+          const result = await this.checkForUpdates()
+          
+          // If update is available, show a dialog automatically
+          if (result.success && result.updateAvailable) {
+            console.log('✅ Auto-check found update, showing dialog')
+            this.sendToRenderer('auto-update-available', {
+              version: result.version,
+              releaseDate: result.releaseDate,
+              releaseName: result.releaseName,
+              releaseNotes: result.releaseNotes
+            })
+          } else {
+            console.log('ℹ️ Auto-check: No updates available')
+          }
         } catch (error) {
           console.error('❌ Auto update check failed:', error)
-          // Don't show errors for automatic checks
+          // Don't show errors for automatic checks - just log them
         }
       }, 15000) // Check 15 seconds after app start to allow full initialization
     } catch (error: any) {

@@ -176,31 +176,95 @@ export const ERROR_MESSAGES: Record<string, string> = {
   'UPD-INS-003': 'Erro de instalação: falha ao criar backup antes da atualização'
 }
 
+export interface LogEntry {
+  timestamp: string
+  code: string
+  message: string
+  details?: any
+  context?: string
+  stack?: string
+  level: 'error' | 'success' | 'warning' | 'info'
+}
+
 // Logger class for structured error logging
 export class ErrorLogger {
-  static log(errorCode: string, details?: any, context?: string) {
+  private static logs: LogEntry[] = []
+  
+  static log(errorCode: string, details?: any, context?: string): LogEntry {
     const timestamp = new Date().toISOString()
     const message = ERROR_MESSAGES[errorCode] || 'Erro desconhecido'
     
-    const errorLog = {
+    const entry: LogEntry = {
       timestamp,
       code: errorCode,
       message,
       details,
       context,
-      stack: new Error().stack
+      stack: new Error().stack,
+      level: 'error'
     }
 
-    console.error(`[${errorCode}] ${message}`, errorLog)
+    this.logs.push(entry)
+    console.error(`❌ [${errorCode}] ${message}`, details ? { details, context } : { context })
     
-    // In production, you could send this to a logging service
-    // or save to a local log file
-    return errorLog
+    return entry
   }
 
-  static success(operation: string, details?: any) {
-    const timestamp = new Date().toISOString()
-    console.log(`[SUCCESS] ${operation}`, { timestamp, details })
+  static success(operation: string, details?: any, context?: string): LogEntry {
+    const entry: LogEntry = {
+      timestamp: new Date().toISOString(),
+      code: 'SUCCESS',
+      message: operation,
+      details,
+      context,
+      level: 'success'
+    }
+    
+    this.logs.push(entry)
+    console.log(`✅ ${operation}`, details ? { details, context } : { context })
+    return entry
+  }
+  
+  static warning(message: string, details?: any, context?: string): LogEntry {
+    const entry: LogEntry = {
+      timestamp: new Date().toISOString(),
+      code: 'WARNING',
+      message,
+      details,
+      context,
+      level: 'warning'
+    }
+    
+    this.logs.push(entry)
+    console.warn(`⚠️ ${message}`, details ? { details, context } : { context })
+    return entry
+  }
+  
+  static info(message: string, details?: any, context?: string): LogEntry {
+    const entry: LogEntry = {
+      timestamp: new Date().toISOString(),
+      code: 'INFO',
+      message,
+      details,
+      context,
+      level: 'info'
+    }
+    
+    this.logs.push(entry)
+    console.log(`ℹ️ ${message}`, details ? { details, context } : { context })
+    return entry
+  }
+  
+  static getLogs(): LogEntry[] {
+    return [...this.logs]
+  }
+  
+  static getErrorLogs(): LogEntry[] {
+    return this.logs.filter(log => log.level === 'error')
+  }
+  
+  static clearLogs(): void {
+    this.logs = []
   }
 }
 

@@ -4,6 +4,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 const electronAPI = {
   // App info
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
+  getCurrentChangelog: () => ipcRenderer.invoke('get-current-changelog'),
   
   // App operations
   app: {
@@ -95,7 +96,8 @@ const electronAPI = {
     cleanupOld: () => ipcRenderer.invoke('backup-cleanup-old'),
     startAuto: () => ipcRenderer.invoke('backup-start-auto'),
     stopAuto: () => ipcRenderer.invoke('backup-stop-auto'),
-    delete: (filePath: string) => ipcRenderer.invoke('backup-delete', filePath)
+    delete: (filePath: string) => ipcRenderer.invoke('backup-delete', filePath),
+    export: (fileName: string) => ipcRenderer.invoke('backup-export', fileName)
   },
 
   // License operations
@@ -109,6 +111,14 @@ const electronAPI = {
     getTrialInfo: () => ipcRenderer.invoke('license-get-trial-info'),
     hasFeature: (feature: string) => ipcRenderer.invoke('license-has-feature', feature),
     generateReport: () => ipcRenderer.invoke('license-generate-report')
+  },
+
+  // Time operations
+  time: {
+    getCurrentTime: () => ipcRenderer.invoke('time-get-current'),
+    getSyncStatus: () => ipcRenderer.invoke('time-get-sync-status'),
+    forceSync: () => ipcRenderer.invoke('time-force-sync'),
+    getTimeDifference: () => ipcRenderer.invoke('time-get-difference')
   },
 
   // Update operations
@@ -150,6 +160,31 @@ const electronAPI = {
       const handler = (_: any, data: { title: string; message: string; detail: string }) => callback(data)
       ipcRenderer.on('show-restart-dialog', handler)
       return () => ipcRenderer.removeListener('show-restart-dialog', handler)
+    },
+    onAutoUpdateAvailable: (callback: (data: { version: string; releaseDate?: string; releaseName?: string; releaseNotes?: string }) => void) => {
+      const handler = (_: any, data: { version: string; releaseDate?: string; releaseName?: string; releaseNotes?: string }) => callback(data)
+      ipcRenderer.on('auto-update-available', handler)
+      return () => ipcRenderer.removeListener('auto-update-available', handler)
+    },
+    onUpdateRestarting: (callback: (data: { message: string; detail: string }) => void) => {
+      const handler = (_: any, data: { message: string; detail: string }) => callback(data)
+      ipcRenderer.on('update-restarting', handler)
+      return () => ipcRenderer.removeListener('update-restarting', handler)
+    },
+    onManualUpdateAvailable: (callback: (data: { version: string; releaseDate?: string; releaseName?: string; releaseNotes?: string }) => void) => {
+      const handler = (_: any, data: { version: string; releaseDate?: string; releaseName?: string; releaseNotes?: string }) => callback(data)
+      ipcRenderer.on('manual-update-available', handler)
+      return () => ipcRenderer.removeListener('manual-update-available', handler)
+    },
+    onManualUpdateNotAvailable: (callback: (data: { version: string }) => void) => {
+      const handler = (_: any, data: { version: string }) => callback(data)
+      ipcRenderer.on('manual-update-not-available', handler)
+      return () => ipcRenderer.removeListener('manual-update-not-available', handler)
+    },
+    onManualUpdateError: (callback: (data: { error: string }) => void) => {
+      const handler = (_: any, data: { error: string }) => callback(data)
+      ipcRenderer.on('manual-update-error', handler)
+      return () => ipcRenderer.removeListener('manual-update-error', handler)
     }
   },
 
@@ -197,6 +232,11 @@ const electronAPI = {
       const handler = (_: any, tabId: string) => callback(tabId)
       ipcRenderer.on('navigate-to-tab', handler)
       return () => ipcRenderer.removeListener('navigate-to-tab', handler)
+    },
+    onShowCurrentVersionNotes: (callback: (data: { version: string }) => void) => {
+      const handler = (_: any, data: { version: string }) => callback(data)
+      ipcRenderer.on('show-current-version-notes', handler)
+      return () => ipcRenderer.removeListener('show-current-version-notes', handler)  
     }
   },
 

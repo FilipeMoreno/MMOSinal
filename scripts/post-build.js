@@ -71,6 +71,30 @@ try {
     console.error('✗ main.js not found');
   }
 
+  // Fix relative imports in compiled files
+  const filesToFix = [
+    path.join('dist-main', 'main.js'),
+    path.join('dist-main', 'database', 'database.js'),
+    path.join('dist-main', 'services', 'timeService.js')
+  ];
+
+  filesToFix.forEach(filePath => {
+    if (fs.existsSync(filePath)) {
+      let content = fs.readFileSync(filePath, 'utf-8');
+      
+      // For main.js, replace ../shared with ./shared (since it runs from project root)  
+      if (path.basename(filePath) === 'main.js') {
+        content = content.replace(/require\("\.\.\/shared\//g, 'require("./shared/');
+      } else {
+        // For other files, replace ../../shared with ../shared  
+        content = content.replace(/require\("\.\.\/\.\.\/shared\//g, 'require("../shared/');
+      }
+      
+      fs.writeFileSync(filePath, content);
+      console.log(`✓ Fixed imports in ${path.basename(filePath)}`);
+    }
+  });
+
   console.log('Post-build script completed');
 } catch (error) {
   console.error('Error in post-build script:', error);
