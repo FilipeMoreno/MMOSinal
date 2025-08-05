@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, protocol, Menu } from 'electron'
+import { app, BrowserWindow, ipcMain, dialog, protocol, Menu, Tray, nativeImage } from 'electron'
 import { join } from 'path'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync, createReadStream, rmSync, renameSync } from 'fs'
 import * as fs from 'fs'
@@ -15,6 +15,8 @@ const licenseService = new LicenseService()
 
 let mainWindow: BrowserWindow | null = null
 let updateService: UpdateService | null = null
+let tray: Tray | null = null
+let isQuitting = false
 
 // Register custom protocol schemes as privileged before app ready
 protocol.registerSchemesAsPrivileged([
@@ -54,6 +56,116 @@ const getMusicFolderPath = (folder?: string): string => {
 const createMusicFolders = (): void => {
   const folders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais']
   folders.forEach(folder => getMusicFolderPath(folder))
+}
+
+// Função para criar system tray
+const createTray = (): void => {
+  // Cria o ícone do tray (usa o mesmo ícone da aplicação)
+  const iconPath = join(__dirname, '../../assets/icon.png')
+  const trayIcon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 })
+  
+  tray = new Tray(trayIcon)
+  tray.setToolTip('MMOSinal - Sistema de Sinal Escolar')
+  
+  // Menu contextual do tray
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: 'Abrir MMOSinal',
+      click: () => {
+        if (mainWindow) {
+          mainWindow.show()
+          mainWindow.focus()
+        } else {
+          createWindow()
+        }
+      }
+    },
+    {
+      label: 'Dashboard',
+      click: () => {
+        if (mainWindow) {
+          mainWindow.show()
+          mainWindow.focus()
+          mainWindow.webContents.send('navigate-to-tab', 'dashboard')
+        } else {
+          createWindow()
+        }
+      }
+    },
+    { type: 'separator' },
+    {
+      label: 'Próximo Sinal',
+      click: async () => {
+        try {
+          const next = await schedulerService.getNextSchedule()
+          if (next) {
+            const { schedule, timeUntil } = next
+            tray?.displayBalloon({
+              title: 'Próximo Sinal',
+              content: `${schedule.time} - ${schedule.folder} (em ${timeUntil})`
+            })
+          } else {
+            tray?.displayBalloon({
+              title: 'Nenhum Sinal Agendado',
+              content: 'Não há sinais programados no momento'
+            })
+          }
+        } catch (error) {
+          console.error('Error getting next schedule:', error)
+        }
+      }
+    },
+    {
+      label: 'Estado dos Agendamentos',
+      click: async () => {
+        try {
+          const count = schedulerService.getScheduleCount()
+          const autoStart = database.getSetting('auto_start') === '1'
+          tray?.displayBalloon({
+            title: 'Estado dos Agendamentos',
+            content: `${count.active} ativos de ${count.total} total\nAgendamentos: ${autoStart ? 'Ativados' : 'Desativados'}`
+          })
+        } catch (error) {
+          console.error('Error getting schedule count:', error)
+        }
+      }
+    },
+    { type: 'separator' },
+    {
+      label: 'Configurações',
+      click: () => {
+        if (mainWindow) {
+          mainWindow.show()
+          mainWindow.focus()
+          mainWindow.webContents.send('navigate-to-tab', 'settings')
+        } else {
+          createWindow()
+        }
+      }
+    },
+    { type: 'separator' },
+    {
+      label: 'Sair',
+      click: () => {
+        isQuitting = true
+        app.quit()
+      }
+    }
+  ])
+  
+  tray.setContextMenu(contextMenu)
+  
+  // Duplo clique para abrir a janela
+  tray.on('double-click', () => {
+    if (mainWindow) {
+      mainWindow.show()
+      mainWindow.focus()
+    } else {
+      createWindow()
+    }
+  })
+  
+  console.log('System tray created successfully')
 }
 
 // Função para criar menu customizado
@@ -198,6 +310,30 @@ const createWindow = (): void => {
   mainWindow.on('closed', () => {
     mainWindow = null
   })
+  
+  // Intercepta o evento de fechar para minimizar para tray ao invés de sair
+  mainWindow.on('close', (event) => {
+    try {
+      const minimizeToTray = database.getSetting('minimize_to_tray') !== '0' // Default: true
+      
+      if (!isQuitting && minimizeToTray) {
+        event.preventDefault()
+        mainWindow?.hide()
+        
+        // Mostra notificação apenas na primeira vez
+        if (tray && !database.getSetting('tray_notification_shown')) {
+          tray.displayBalloon({
+            title: 'MMOSinal',
+            content: 'O aplicativo continua rodando na bandeja do sistema. Duplo clique no ícone para abrir.'
+          })
+          database.setSetting('tray_notification_shown', '1')
+        }
+      }
+    } catch (error) {
+      console.error('Error handling window close:', error)
+      // Se houver erro, fecha normalmente
+    }
+  })
 }
 
 app.whenReady().then(async () => {
@@ -284,6 +420,9 @@ app.whenReady().then(async () => {
   
   // Create custom menu
   createMenu()
+  
+  // Create system tray
+  createTray()
 
   // Initialize update service after window is created
   if (mainWindow) {
@@ -317,10 +456,29 @@ app.whenReady().then(async () => {
       }
     }
   })
+  
+  // Previne que o app saia quando todas as janelas são fechadas (mantendo o tray)
+  app.on('window-all-closed', () => {
+    // No macOS, apps geralmente ficam ativos mesmo quando todas as janelas são fechadas
+    // No Windows/Linux, mantemos rodando se tray estiver ativo
+    if (process.platform !== 'darwin' && !isQuitting) {
+      // Não faz nada - deixa o app rodando em background com o tray
+      console.log('All windows closed, but keeping app running in system tray')
+    } else if (process.platform === 'darwin') {
+      // No macOS, sai normalmente
+      isQuitting = true
+      app.quit()
+    }
+  })
 })
 
 // Cleanup on quit
 app.on('before-quit', async (event) => {
+  if (!isQuitting) {
+    event.preventDefault()
+    return
+  }
+  
   event.preventDefault()
   try {
     console.log('Running cleanup before quit...')
@@ -335,6 +493,12 @@ app.on('before-quit', async (event) => {
 
     // 3. Close the database connection
     database.close()
+    
+    // 4. Destroy tray
+    if (tray) {
+      tray.destroy()
+      tray = null
+    }
     
     console.log('Cleanup finished, exiting application.')
   } catch (error) {

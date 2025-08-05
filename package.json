@@ -1,6 +1,6 @@
 {
   "name": "MMOSinal",
-  "version": "1.1.6",
+  "version": "1.2.0",
   "description": "Sistema de Sinal Escolar - Aplicativo desktop para gerenciar sinais escolares",
   "main": "dist-main/main.js",
   "scripts": {

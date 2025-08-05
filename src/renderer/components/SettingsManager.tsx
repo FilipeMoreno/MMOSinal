@@ -21,7 +21,8 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light' }: Setti
     autoStart: true,
     startWithWindows: false,
     showScheduleSeeker: true,
-    randomMode: false
+    randomMode: false,
+    minimizeToTray: true
   })
   const [scheduleCount, setScheduleCount] = React.useState({ total: 0, active: 0 })
   const [appVersion, setAppVersion] = React.useState('1.0.0')
@@ -49,7 +50,8 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light' }: Setti
         autoStart: allSettings.auto_start === '1',
         startWithWindows: actualAutoLaunch,
         showScheduleSeeker: allSettings.show_schedule_seeker !== '0',
-        randomMode: allSettings.random_mode === '1'
+        randomMode: allSettings.random_mode === '1',
+        minimizeToTray: allSettings.minimize_to_tray !== '0'
       })
     } catch (error) {
       console.error('Error loading settings:', error)
@@ -211,6 +213,31 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light' }: Setti
     }
   }
 
+  const handleMinimizeToTrayChange = async (checked: boolean) => {
+    try {
+      if (window.electronAPI?.database) {
+        await window.electronAPI.database.setSetting('minimize_to_tray', checked ? '1' : '0')
+      }
+      
+      setSettings(prev => ({ ...prev, minimizeToTray: checked }))
+      
+      toast({
+        title: checked ? "Minimizar para Bandeja Ativado" : "Minimizar para Bandeja Desativado",
+        description: checked 
+          ? "O aplicativo será minimizado para a bandeja ao fechar" 
+          : "O aplicativo será fechado completamente ao fechar a janela",
+        variant: "success",
+      })
+    } catch (error) {
+      console.error('Error setting minimize to tray:', error)
+      toast({
+        title: "Erro",
+        description: "Erro ao alterar configuração de bandeja",
+        variant: "destructive",
+      })
+    }
+  }
+
   const handleResetProgram = async () => {
     const confirmed = await confirm({
       title: 'Resetar Programa',
@@ -351,6 +378,19 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light' }: Setti
             <Switch
               checked={settings.startWithWindows}
               onCheckedChange={handleStartWithWindowsChange}
+            />
+          </div>
+          
+          <div className="flex items-center justify-between">
+            <div>
+              <Label>Minimizar para bandeja</Label>
+              <p className="text-sm text-muted-foreground">
+                Ao fechar a janela, mantém o aplicativo rodando na bandeja do sistema
+              </p>
+            </div>
+            <Switch
+              checked={settings.minimizeToTray}
+              onCheckedChange={handleMinimizeToTrayChange}
             />
           </div>
         </CardContent>

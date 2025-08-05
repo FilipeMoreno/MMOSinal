@@ -79,10 +79,17 @@ Music files are organized in folders:
 ✅ **Backup/Restore**: Complete system backup and migration with JSZip compression  
 ✅ **Settings Management**: Volume control, system preferences, app information  
 ✅ **Professional Installer**: electron-builder with NSIS installer for Windows  
+✅ **System Tray**: Bandeja do Windows com menu contextual e notificações  
+✅ **Random Mode**: Modo aleatório para navegação entre músicas  
+✅ **Advanced Settings**: Configurações funcionais para inicialização e comportamento  
 
 ## Key Features Pending
 
-⏳ **Auto-Update**: GitHub-based update system (optional enhancement)
+⏳ **Auto-Update**: GitHub-based update system (optional enhancement)  
+⏳ **Advanced Audio**: Crossfade, equalizer, múltiplas zonas  
+⏳ **Smart Scheduling**: Agendamentos sazonais e condicionais  
+⏳ **Remote Control**: Interface web para controle móvel  
+⏳ **Analytics**: Dashboard com estatísticas e relatórios
 
 ## IPC API
 
@@ -122,7 +129,7 @@ npm run pack
 
 ## Project Status
 
-**🎉 PRODUCTION READY** - All core features implemented and tested. The application is ready for deployment in school environments with a complete feature set including audio management, scheduling, backup/restore, and professional installer.
+**🎉 PRODUCTION READY v1.2.0** - Sistema completo com todas as funcionalidades essenciais implementadas e testadas. Inclui system tray, modo aleatório, configurações avançadas, e todas as funcionalidades de gestão de áudio e agendamentos. Pronto para deploy em ambientes escolares.
 
 ## Initial Memory
 
