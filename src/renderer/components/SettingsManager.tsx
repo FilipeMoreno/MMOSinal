@@ -1,5 +1,5 @@
 import React from 'react'
-import { Settings, Volume2, Info, Sun, Moon, AlertTriangle, RotateCcw, Clock, RefreshCw } from 'lucide-react'
+import { Settings, Volume2, Info, Sun, Moon, AlertTriangle, RotateCcw, Clock, RefreshCw, Database } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Button } from './ui/button'
 import { Slider } from './ui/slider'
@@ -8,6 +8,7 @@ import { Label } from './ui/label'
 import { useConfirmDialog } from '../hooks/useConfirmDialog'
 import { useToast } from '../hooks/useToast'
 import { useSyncedTime } from '../hooks/useSyncedTime'
+import { BackupManager } from './BackupManager'
 
 interface SettingsManagerProps {
   onThemeChange?: () => void
@@ -30,6 +31,13 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light' }: Setti
   const [appVersion, setAppVersion] = React.useState('1.0.0')
   const [isResetting, setIsResetting] = React.useState(false)
   const [isSyncing, setIsSyncing] = React.useState(false)
+  const [systemInfo, setSystemInfo] = React.useState({
+    platform: 'Unknown',
+    diskSpace: { used: 0, total: 0 },
+    musicStats: { totalSongs: 0, totalFolders: 0, totalSize: 0 },
+    lastBackup: null as Date | null,
+    uptime: 0
+  })
 
   const loadSettings = async () => {
     if (!window.electronAPI?.database) return
@@ -82,6 +90,57 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light' }: Setti
       setAppVersion(version)
     } catch (error) {
       console.error('Error loading app version:', error)
+    }
+  }
+
+  const loadSystemInfo = async () => {
+    try {
+      // Obter informações básicas do sistema
+      const platform = navigator.platform || 'Unknown'
+      
+      // Obter estatísticas de música
+      let musicStats = { totalSongs: 0, totalFolders: 0, totalSize: 0 }
+      if (window.electronAPI?.fs?.getAllMusicFolders && window.electronAPI?.database?.getAllSongs) {
+        try {
+          const folders = await window.electronAPI.fs.getAllMusicFolders()
+          const songs = await window.electronAPI.database.getAllSongs()
+          
+          musicStats = {
+            totalSongs: songs.length,
+            totalFolders: Object.keys(folders).length,
+            totalSize: songs.reduce((sum: number, song: any) => sum + (song.size || 0), 0)
+          }
+        } catch (error) {
+          console.error('Error loading music stats:', error)
+        }
+      }
+
+      // Obter informações do último backup
+      let lastBackup = null
+      if (window.electronAPI?.backup?.getList) {
+        try {
+          const backups = await window.electronAPI.backup.getList()
+          if (backups.length > 0) {
+            const sortedBackups = backups.sort((a: any, b: any) => new Date(b.created).getTime() - new Date(a.created).getTime())
+            lastBackup = new Date(sortedBackups[0].created)
+          }
+        } catch (error) {
+          console.error('Error loading backup info:', error)
+        }
+      }
+
+      // Calcular uptime (aproximado baseado no tempo desde que o componente foi carregado)
+      const uptime = Date.now() - (window as any).__startTime__ || 0
+
+      setSystemInfo({
+        platform,
+        diskSpace: { used: 0, total: 0 }, // TODO: Implementar se necessário
+        musicStats,
+        lastBackup,
+        uptime
+      })
+    } catch (error) {
+      console.error('Error loading system info:', error)
     }
   }
 
@@ -340,25 +399,49 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light' }: Setti
     }
   }
 
+  const formatFileSize = (bytes: number) => {
+    if (bytes === 0) return '0 B'
+    const k = 1024
+    const sizes = ['B', 'KB', 'MB', 'GB']
+    const i = Math.floor(Math.log(bytes) / Math.log(k))
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i]
+  }
+
+  const getRelativeTime = (date: Date) => {
+    const now = new Date()
+    const diffMs = now.getTime() - date.getTime()
+    const diffHours = Math.floor(diffMs / (1000 * 60 * 60))
+    const diffDays = Math.floor(diffHours / 24)
+    
+    if (diffDays > 0) {
+      return `${diffDays} dia${diffDays > 1 ? 's' : ''} atrás`
+    } else if (diffHours > 0) {
+      return `${diffHours} hora${diffHours > 1 ? 's' : ''} atrás`
+    } else {
+      const diffMinutes = Math.floor(diffMs / (1000 * 60))
+      return `${diffMinutes} minuto${diffMinutes > 1 ? 's' : ''} atrás`
+    }
+  }
 
   React.useEffect(() => {
     loadSettings()
     loadScheduleCount()
     loadAppVersion()
+    loadSystemInfo()
   }, [])
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8 max-w-6xl mx-auto">
       {/* Configurações de Áudio */}
-      <Card>
+      <Card className="shadow-sm">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Volume2 className="h-5 w-5" />
             Configurações de Áudio
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="space-y-2">
+        <CardContent className="space-y-6">
+          <div className="space-y-3">
             <Label>Volume Padrão: {settings.volume}%</Label>
             <Slider
               value={[settings.volume]}
@@ -398,14 +481,14 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light' }: Setti
       </Card>
 
       {/* Configurações do Sistema */}
-      <Card>
+      <Card className="shadow-sm">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Settings className="h-5 w-5" />
             Sistema
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-6">
           <div className="flex items-center justify-between">
             <div>
               <Label>Iniciar automaticamente</Label>
@@ -448,15 +531,15 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light' }: Setti
       </Card>
 
       {/* Configurações de Horário */}
-      <Card>
+      <Card className="shadow-sm">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Clock className="h-5 w-5" />
             Sincronização de Horário
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="space-y-3">
+        <CardContent className="space-y-6">
+          <div className="space-y-4">
             <div className="flex items-center justify-between">
               <div>
                 <Label>Status da Sincronização</Label>
@@ -520,14 +603,14 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light' }: Setti
       </Card>
 
       {/* Configurações de Aparência */}
-      <Card>
+      <Card className="shadow-sm">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             {currentTheme === 'light' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
             Aparência
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-6">
           <div className="flex items-center justify-between">
             <div>
               <Label>Tema Escuro</Label>
@@ -556,15 +639,28 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light' }: Setti
         </CardContent>
       </Card>
 
+      {/* Backup e Restauração */}
+      <Card className="shadow-sm border-blue-200 bg-blue-50/20">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Database className="h-5 w-5" />
+            Backup e Restauração
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <BackupManager />
+        </CardContent>
+      </Card>
+
       {/* Zona Perigosa */}
-      <Card className="border-red-200 bg-red-50/50">
+      <Card className="shadow-sm border-red-200 bg-red-50/50">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-red-800">
             <AlertTriangle className="h-5 w-5" />
             Zona Perigosa
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-6">
           <div className="flex items-center justify-between">
             <div>
               <Label className="text-red-800">Resetar Programa</Label>
@@ -586,26 +682,141 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light' }: Setti
       </Card>
 
       {/* Informações do Sistema */}
-      <Card>
+      <Card className="shadow-sm border-gray-200 bg-gray-50/20">
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Info className="h-5 w-5" />
-            Informações
+          <CardTitle className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Info className="h-5 w-5" />
+              Informações do Sistema
+            </div>
+            <Button
+              onClick={() => {
+                loadSystemInfo()
+                loadScheduleCount()
+              }}
+              variant="outline"
+              size="sm"
+            >
+              <RefreshCw className="h-4 w-4 mr-2" />
+              Atualizar
+            </Button>
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-2 gap-4 text-sm">
-            <div>
+        <CardContent className="space-y-6">
+          {/* Informações Básicas */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="space-y-1">
               <p className="font-medium">Versão do Aplicativo</p>
-              <p className="text-muted-foreground">{appVersion}</p>
+              <p className="text-sm text-muted-foreground">{appVersion}</p>
             </div>
-            <div>
+            <div className="space-y-1">
+              <p className="font-medium">Plataforma</p>
+              <p className="text-sm text-muted-foreground">{systemInfo.platform}</p>
+            </div>
+            <div className="space-y-1">
               <p className="font-medium">Agendamentos</p>
-              <p className="text-muted-foreground">
+              <p className="text-sm text-muted-foreground">
                 {scheduleCount.active} ativos de {scheduleCount.total} total
               </p>
             </div>
+            <div className="space-y-1">
+              <p className="font-medium">Total de Músicas</p>
+              <p className="text-sm text-muted-foreground">
+                {systemInfo.musicStats.totalSongs} arquivos
+              </p>
+            </div>
+            <div className="space-y-1">
+              <p className="font-medium">Pastas de Música</p>
+              <p className="text-sm text-muted-foreground">
+                {systemInfo.musicStats.totalFolders} pastas
+              </p>
+            </div>
+            <div className="space-y-1">
+              <p className="font-medium">Espaço de Música</p>
+              <p className="text-sm text-muted-foreground">
+                {formatFileSize(systemInfo.musicStats.totalSize)}
+              </p>
+            </div>
           </div>
+
+          {/* Status de Serviços */}
+          <div className="border-t pt-4">
+            <h4 className="font-medium mb-3">Status dos Serviços</h4>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="flex items-center justify-between">
+                <span className="text-sm">Agendamentos</span>
+                <div className="flex items-center gap-2">
+                  <div className={`h-2 w-2 rounded-full ${settings.autoStart ? 'bg-green-500' : 'bg-gray-400'}`} />
+                  <span className="text-sm text-muted-foreground">
+                    {settings.autoStart ? 'Ativo' : 'Inativo'}
+                  </span>
+                </div>
+              </div>
+              
+              <div className="flex items-center justify-between">
+                <span className="text-sm">Sincronização de Hora</span>
+                <div className="flex items-center gap-2">
+                  <div className={`h-2 w-2 rounded-full ${
+                    syncStatus?.isSynced ? 'bg-green-500' : 
+                    syncStatus?.isOnline ? 'bg-yellow-500 animate-pulse' : 
+                    'bg-gray-400'
+                  }`} />
+                  <span className="text-sm text-muted-foreground">
+                    {syncStatus?.isSynced ? 'Sincronizado' : 
+                     syncStatus?.isOnline ? 'Sincronizando' : 
+                     'Offline'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-sm">Inicialização Automática</span>
+                <div className="flex items-center gap-2">
+                  <div className={`h-2 w-2 rounded-full ${settings.startWithWindows ? 'bg-green-500' : 'bg-gray-400'}`} />
+                  <span className="text-sm text-muted-foreground">
+                    {settings.startWithWindows ? 'Ativo' : 'Inativo'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-sm">Bandeja do Sistema</span>
+                <div className="flex items-center gap-2">
+                  <div className={`h-2 w-2 rounded-full ${settings.minimizeToTray ? 'bg-green-500' : 'bg-gray-400'}`} />
+                  <span className="text-sm text-muted-foreground">
+                    {settings.minimizeToTray ? 'Ativo' : 'Inativo'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Informações de Backup */}
+          {systemInfo.lastBackup && (
+            <div className="border-t pt-4">
+              <h4 className="font-medium mb-3">Backup</h4>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <p className="text-sm font-medium">Último Backup</p>
+                  <p className="text-sm text-muted-foreground">
+                    {systemInfo.lastBackup.toLocaleDateString('pt-BR', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      year: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit'
+                    })}
+                  </p>
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm font-medium">Tempo desde o último</p>
+                  <p className="text-sm text-muted-foreground">
+                    {getRelativeTime(systemInfo.lastBackup)}
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
 

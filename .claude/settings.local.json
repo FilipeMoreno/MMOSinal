@@ -33,7 +33,8 @@
       "Bash(npm run:*)",
       "Bash(npm ls:*)",
       "Bash(del package-lock.json)",
-      "Bash(DEBUG=electron-builder npm run pack)"
+      "Bash(DEBUG=electron-builder npm run pack)",
+      "Bash(rg:*)"
     ],
     "deny": []
   }

@@ -6,6 +6,9 @@ import { ErrorLogger } from '../../shared/errorCodes'
 // Importamos a nova biblioteca e removemos a antiga 'sntp'.
 import { NtpTimeSync } from 'ntp-time-sync'
 
+// Callback para notificar mudanças significativas na sincronização
+type TimeChangeCallback = (offsetMinutes: number, previousOffset: number) => void
+
 interface HttpTimeSource {
   name: string
   url: string
@@ -16,10 +19,12 @@ export class TimeService {
   private syncedTime: Date | null = null
   private lastSyncTime: number = 0
   private syncOffset: number = 0
+  private previousSyncOffset: number = 0
   private isOnline = true
   private syncInterval: NodeJS.Timeout | null = null
   private readonly SYNC_INTERVAL = 10 * 60 * 1000 // 10 minutos
   private readonly RETRY_INTERVAL = 60 * 1000 // 1 minuto para tentativas
+  private timeChangeCallbacks: TimeChangeCallback[] = []
 
   // --- NOVO ---
   // Instância singleton da nova biblioteca, como recomendado na documentação.
@@ -130,20 +135,42 @@ export class TimeService {
     
     if (serverTime) {
       const localTime = new Date()
-      this.syncOffset = serverTime.getTime() - localTime.getTime()
+      const newSyncOffset = serverTime.getTime() - localTime.getTime()
+      const offsetMinutes = Math.round(newSyncOffset / 1000 / 60)
+      const previousOffsetMinutes = Math.round(this.previousSyncOffset / 1000 / 60)
+      
+      // Verifica se houve mudança significativa no offset (diferença > 1 minuto)
+      const offsetChange = Math.abs(offsetMinutes - previousOffsetMinutes)
+      
+      this.previousSyncOffset = this.syncOffset
+      this.syncOffset = newSyncOffset
       this.syncedTime = serverTime
       this.lastSyncTime = Date.now()
       this.isOnline = true
       
-      const offsetMinutes = Math.round(this.syncOffset / 1000 / 60)
       ErrorLogger.success(`Time Service: Synchronized with ${sourceName}`, { 
         offsetMinutes,
-        source: sourceName
+        previousOffsetMinutes,
+        source: sourceName,
+        offsetChange
       }, 'TimeService.syncTime')
       
       if (Math.abs(offsetMinutes) > 1) {
         ErrorLogger.warning(`Time Service: Significant time difference detected`, { offsetMinutes }, 'TimeService.syncTime')
       }
+      
+      // Notifica callbacks se houve mudança significativa
+      if (offsetChange >= 1 && this.timeChangeCallbacks.length > 0) {
+        ErrorLogger.info('Time Service: Notifying time change callbacks', { offsetChange }, 'TimeService.syncTime')
+        this.timeChangeCallbacks.forEach(callback => {
+          try {
+            callback(offsetMinutes, previousOffsetMinutes)
+          } catch (error) {
+            ErrorLogger.warning('Time Service: Error calling time change callback', { error }, 'TimeService.syncTime')
+          }
+        })
+      }
+      
       return true
     }
     
@@ -211,11 +238,25 @@ export class TimeService {
     }
   }
 
+  public onTimeChange(callback: TimeChangeCallback): void {
+    this.timeChangeCallbacks.push(callback)
+    ErrorLogger.info('Time Service: Added time change callback', null, 'TimeService.onTimeChange')
+  }
+
+  public removeTimeChangeCallback(callback: TimeChangeCallback): void {
+    const index = this.timeChangeCallbacks.indexOf(callback)
+    if (index !== -1) {
+      this.timeChangeCallbacks.splice(index, 1)
+      ErrorLogger.info('Time Service: Removed time change callback', null, 'TimeService.removeTimeChangeCallback')
+    }
+  }
+
   public cleanup(): void {
     if (this.syncInterval) {
       clearInterval(this.syncInterval)
       this.syncInterval = null
     }
+    this.timeChangeCallbacks = []
     ErrorLogger.info('Time Service: Cleaned up', null, 'TimeService.cleanup')
   }
 }

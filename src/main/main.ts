@@ -480,6 +480,7 @@ app.whenReady().then(async () => {
 
   // Initialize backup service
   try {
+    backupService.setMainWindow(mainWindow)
     backupService.startAutoBackup()
     console.log('Backup service initialized successfully')
   } catch (error) {
@@ -1166,6 +1167,11 @@ ipcMain.handle('scheduler-set-auto-start', (_, enabled: boolean) => {
   return { success: true }
 })
 
+ipcMain.handle('scheduler-force-reload-schedules', async () => {
+  await schedulerService.forceReloadSchedules()
+  return { success: true }
+})
+
 // Backup operations
 ipcMain.handle('backup-create', async () => {
   return await backupService.createBackup()
@@ -1185,6 +1191,14 @@ ipcMain.handle('backup-restore', async () => {
 
 ipcMain.handle('backup-restore-from-file', async (_, filePath: string) => {
   return await backupService.restoreFromFile(filePath)
+})
+
+ipcMain.handle('backup-restore-with-restart', async (_, filePath?: string) => {
+  return await backupService.restoreBackupWithRestart(filePath)
+})
+
+ipcMain.handle('backup-restore-with-progress', async (_, filePath: string) => {
+  return await backupService.restoreFromFileWithProgress(filePath)
 })
 
 ipcMain.handle('backup-validate', async (_, filePath: string) => {

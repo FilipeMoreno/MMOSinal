@@ -1,6 +1,7 @@
 import * as cron from 'node-cron'
 import { database } from '../database/database'
 import { audioService } from './audioService'
+import { timeService } from './timeService'
 import type { Schedule } from '../../shared/types'
 
 interface ScheduledTask {
@@ -11,6 +12,8 @@ interface ScheduledTask {
 export class SchedulerService {
   private scheduledTasks: Map<string, ScheduledTask> = new Map()
   private isInitialized = false
+  private timeCheckInterval: NodeJS.Timeout | null = null
+  private lastKnownTime: Date | null = null
 
   async initialize(): Promise<void> {
     if (this.isInitialized) return
@@ -36,6 +39,8 @@ export class SchedulerService {
       }
 
       this.isInitialized = true
+      this.startTimeMonitoring()
+      this.registerTimeChangeCallback()
     } catch (error) {
       console.error('Error initializing scheduler:', error)
       throw error
@@ -206,7 +211,8 @@ export class SchedulerService {
 
   getNextSchedule(): { schedule: Schedule; timeUntil: string; countdown: number } | null {
     try {
-      const now = new Date()
+      // Usa a hora sincronizada do timeService em vez da hora local do sistema
+      const now = timeService.getCurrentTime()
       const currentDay = now.getDay()
       const currentTimeInSeconds = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds()
 
@@ -308,12 +314,85 @@ export class SchedulerService {
     }
   }
 
-  cleanup(): void {
+  // Método público para forçar recarga dos agendamentos após sincronização de hora
+  async forceReloadSchedules(): Promise<void> {
+    console.log('Force reload schedules requested')
+    await this.reloadAllSchedules()
+  }
+
+  private registerTimeChangeCallback(): void {
+    // Registra callback para ser notificado de mudanças na sincronização
+    timeService.onTimeChange(async (offsetMinutes: number, previousOffsetMinutes: number) => {
+      console.log(`Scheduler: Time sync change detected - offset changed from ${previousOffsetMinutes}min to ${offsetMinutes}min`)
+      await this.reloadAllSchedules()
+    })
+  }
+
+  private startTimeMonitoring(): void {
+    // Monitora mudanças na hora sincronizada a cada 30 segundos (fallback)
+    this.lastKnownTime = timeService.getCurrentTime()
+    this.timeCheckInterval = setInterval(() => {
+      this.checkTimeChanges()
+    }, 30000) // 30 segundos
+  }
+
+  private checkTimeChanges(): void {
+    if (!this.lastKnownTime) return
+
+    const currentTime = timeService.getCurrentTime()
+    const systemTime = new Date()
+    const timeDiff = timeService.getTimeDifference()
+
+    // Se houve uma mudança significativa na sincronização (diferença > 1 minuto)
+    if (timeDiff.hasDifference && Math.abs(timeDiff.differenceMinutes) > 1) {
+      console.log(`Time sync change detected: ${timeDiff.differenceMinutes} minutes difference`)
+      this.reloadAllSchedules()
+    }
+
+    this.lastKnownTime = currentTime
+  }
+
+  private async reloadAllSchedules(): Promise<void> {
+    try {
+      console.log('Reloading all schedules due to time synchronization...')
+      
+      // Salva os agendamentos ativos
+      const activeSchedules: Schedule[] = []
+      for (const scheduledTask of Array.from(this.scheduledTasks.values())) {
+        if (scheduledTask.schedule.is_active) {
+          activeSchedules.push(scheduledTask.schedule)
+        }
+      }
+
+      // Remove todos os agendamentos atuais
+      this.stopAllSchedules()
+
+      // Recarrega os agendamentos com a nova hora sincronizada
+      for (const schedule of activeSchedules) {
+        await this.addSchedule(schedule)
+      }
+
+      console.log(`Reloaded ${activeSchedules.length} active schedules with synchronized time`)
+    } catch (error) {
+      console.error('Error reloading schedules after time sync:', error)
+    }
+  }
+
+  private stopAllSchedules(): void {
     for (const scheduledTask of Array.from(this.scheduledTasks.values())) {
       scheduledTask.task.stop()
       scheduledTask.task.destroy()
     }
     this.scheduledTasks.clear()
+  }
+
+  cleanup(): void {
+    if (this.timeCheckInterval) {
+      clearInterval(this.timeCheckInterval)
+      this.timeCheckInterval = null
+    }
+
+    this.stopAllSchedules()
     console.log('Scheduler cleanup completed')
   }
 }
