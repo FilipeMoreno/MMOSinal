@@ -233,17 +233,17 @@ const createMenu = (): void => {
             }
           }
         },
-        {
-          label: 'Notas da Versão Atual',
-          click: () => {
-            if (mainWindow && mainWindow.webContents) {
-              const currentVersion = app.getVersion()
-              mainWindow.webContents.send('show-current-version-notes', {
-                version: currentVersion
-              })
-            }
-          }
-        },
+        // {
+        //   label: 'Notas da Versão Atual',
+        //   click: () => {
+        //     if (mainWindow && mainWindow.webContents) {
+        //       const currentVersion = app.getVersion()
+        //       mainWindow.webContents.send('show-current-version-notes', {
+        //         version: currentVersion
+        //       })
+        //     }
+        //   }
+        // },
         { type: 'separator' },
         {
           label: 'Sobre',

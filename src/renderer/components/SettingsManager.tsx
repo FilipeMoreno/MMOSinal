@@ -431,7 +431,7 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light' }: Setti
   }, [])
 
   return (
-    <div className="space-y-8 max-w-6xl mx-auto">
+    <div className="space-y-8 mx-auto">
       {/* Configurações de Áudio */}
       <Card className="shadow-sm">
         <CardHeader>
@@ -639,7 +639,7 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light' }: Setti
         </CardContent>
       </Card>
 
-      {/* Backup e Restauração */}
+      {/* Backup e Restauração
       <Card className="shadow-sm border-blue-200 bg-blue-50/20">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
@@ -650,7 +650,7 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light' }: Setti
         <CardContent>
           <BackupManager />
         </CardContent>
-      </Card>
+      </Card> */}
 
       {/* Zona Perigosa */}
       <Card className="shadow-sm border-red-200 bg-red-50/50">
