@@ -24,7 +24,7 @@ import { LicenseScreen } from './pages/LicenseScreen'
 import SetupPage from './pages/SetupPage'
 
 function App() {
-  // Initialize renderer-side audio handler
+  // Initialize renderer-side audio handler (now using Web Audio API)
   useRendererAudio()
   
   // Use synced time instead of system time

@@ -118,7 +118,7 @@ export class AudioService {
           console.log(`Resuming manual playback from saved position: ${startPosition}s`)
         } else {
           startPosition = 0
-          database.updateSongPosition(song.id, 0)
+          // Don't reset position in database for manual playback
           console.log(`Starting new manual playback from beginning`)
         }
       }
@@ -209,7 +209,8 @@ export class AudioService {
     if (this.state.isPlaying || this.state.isPaused) {
       this.mainWindow?.webContents.send('audio-stop')
       
-      if (!resetPosition && this.currentSong && this.state.position > 0) {
+      // Only save position for scheduled playback
+      if (!resetPosition && this.currentSong && this.state.position > 0 && this.state.executionType === 'scheduled') {
         database.updateSongPosition(this.currentSong.id, Math.floor(this.state.position))
       }
       
@@ -218,8 +219,12 @@ export class AudioService {
       this.stopPositionUpdater()
       database.setSetting('audio_was_playing', 'false')
       
-      if (resetPosition && this.currentSong) {
+      // Only reset position in database for scheduled playback
+      if (resetPosition && this.currentSong && this.state.executionType === 'scheduled') {
         database.updateSongPosition(this.currentSong.id, 0)
+      }
+      
+      if (resetPosition) {
         this.state.position = 0
       }
       return true
@@ -248,13 +253,19 @@ export class AudioService {
   updatePosition(position: number, duration: number): void {
     this.state.position = position
     this.state.duration = duration
-    if (this.currentSong && position > 0) {
+    
+    // Only save position for scheduled playback, not manual
+    if (this.currentSong && position > 0 && this.state.executionType === 'scheduled') {
       database.updateSongPosition(this.currentSong.id, Math.floor(position))
     }
+    
     if (position >= duration - 0.5 && duration > 0) {
       this.stopPositionUpdater()
       if (this.currentSong) {
-        database.updateSongPosition(this.currentSong.id, 0)
+        // Only reset position for scheduled playback
+        if (this.state.executionType === 'scheduled') {
+          database.updateSongPosition(this.currentSong.id, 0)
+        }
         this.onSongEnded()
       }
     }
@@ -263,7 +274,7 @@ export class AudioService {
   private startPositionUpdater = () => {
     this.stopPositionUpdater()
     this.positionUpdater = setInterval(() => {
-      if (this.state.isPlaying && this.currentSong) {
+      if (this.state.isPlaying && this.currentSong && this.state.executionType === 'scheduled') {
         database.updateSongPosition(this.currentSong.id, this.state.position)
       }
     }, 1000)
@@ -353,7 +364,12 @@ export class AudioService {
     if (!this.currentSong) return false
 
     console.log(`Song ended: ${this.currentSong.title}, execution type: ${this.state.executionType}`)
-    database.updateSongPosition(this.currentSong.id, 0)
+    
+    // Only reset position in database for scheduled playback
+    if (this.state.executionType === 'scheduled') {
+      database.updateSongPosition(this.currentSong.id, 0)
+    }
+    
     this.state.position = 0
     this.state.isPlaying = false
     this.state.isPaused = false
@@ -366,6 +382,7 @@ export class AudioService {
 
   stopScheduled(): boolean {
     if (this.state.isPlaying || this.state.isPaused) {
+      // Always save position for scheduled playback (this method is only called for scheduled)
       if (this.currentSong && this.state.position > 0) {
         database.updateSongPosition(this.currentSong.id, Math.floor(this.state.position))
       }
