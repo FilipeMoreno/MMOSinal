@@ -1,28 +1,31 @@
 import React from 'react'
 import { 
   Folder, 
-  FolderPlus, 
-  FolderEdit, 
-  FolderX, 
   Music, 
+  Upload,
   MoreVertical,
-  ChevronRight,
-  ChevronDown,
+  ChevronLeft,
+  Grid3X3,
+  List,
+  Search,
   FileText,
-  Clock
+  Clock,
+  Trash2,
+  Play,
+  Bell,
+  Church,
+  UserCheck,
+  Star,
+  ChevronDown,
+  ChevronRight,
+  FolderEdit,
+  FolderX,
+  RefreshCw,
+  AlertTriangle
 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
-import { Label } from './ui/label'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from './ui/dialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,26 +33,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './ui/dropdown-menu'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from './ui/table'
-import { useToast } from '../hooks/useToast'
-import { useConfirmDialog } from '../hooks/useConfirmDialog'
+import { Badge } from './ui/badge'
+import { Alert, AlertDescription } from './ui/alert'
+import { FolderCreationDialog } from './FolderCreationDialog'
+import { useFolderManager } from '../hooks/useFolderManager'
 import type { Song } from '@/shared/types'
-
-interface FolderInfo {
-  name: string
-  displayName: string
-  songCount: number
-  totalDuration: number
-  isDefault: boolean
-  lastModified: Date
-}
 
 interface FolderManagerProps {
   onFolderSelect?: (folderName: string) => void
@@ -57,253 +45,94 @@ interface FolderManagerProps {
   onFoldersChanged?: () => void
 }
 
-export function FolderManager({ onFolderSelect, selectedFolder, onFoldersChanged }: FolderManagerProps) {
-  const { toast } = useToast()
-  const { confirm } = useConfirmDialog()
-  const [folders, setFolders] = React.useState<FolderInfo[]>([])
-  const [songs, setSongs] = React.useState<Record<string, Song[]>>({})
-  const [loading, setLoading] = React.useState(false)
-  const [viewMode, setViewMode] = React.useState<'list' | 'details'>('details')
+export function FolderManager({ 
+  onFolderSelect, 
+  selectedFolder, 
+  onFoldersChanged 
+}: FolderManagerProps) {
+  const folderManager = useFolderManager({ 
+    onFoldersChanged, 
+    onFolderSelect 
+  })
+  
+  const {
+    folders,
+    songs,
+    files,
+    loading,
+    operations,
+    loadFolders,
+    renameFolder,
+    deleteFolder,
+    uploadFiles,
+    deleteFile,
+    formatDuration,
+    formatFileSize,
+    getOperationStatus
+  } = folderManager
+  
+  // View state
+  const [viewMode, setViewMode] = React.useState<'grid' | 'list'>('grid')
+  const [currentView, setCurrentView] = React.useState<'folders' | 'folder-detail'>('folders')
+  const [selectedFolderDetail, setSelectedFolderDetail] = React.useState<typeof folders[0] | null>(null)
+  const [searchQuery, setSearchQuery] = React.useState('')
   const [expandedFolders, setExpandedFolders] = React.useState<Set<string>>(new Set())
-  
-  // Dialog states
-  const [createDialogOpen, setCreateDialogOpen] = React.useState(false)
-  const [renameDialogOpen, setRenameDialogOpen] = React.useState(false)
-  const [selectedFolderForAction, setSelectedFolderForAction] = React.useState<string>('')
-  
-  // Form states
-  const [newFolderName, setNewFolderName] = React.useState('')
-  const [newFolderDisplayName, setNewFolderDisplayName] = React.useState('')
-  const [renameFolderName, setRenameFolderName] = React.useState('')
-  const [renameFolderDisplayName, setRenameFolderDisplayName] = React.useState('')
 
-  const loadFolders = async () => {
-    if (!window.electronAPI?.fs) return
-
-    try {
-      setLoading(true)
-      
-      // Get all folders
-      const allFolders = await window.electronAPI.fs.getAllMusicFolders()
-      const folderInfos: FolderInfo[] = []
-      const allSongs: Record<string, Song[]> = {}
-
-      // Get songs for each folder
-      for (const [folderName, displayName] of Object.entries(allFolders)) {
-        try {
-          const folderSongs = await window.electronAPI.database.getSongsByFolder(folderName)
-          allSongs[folderName] = folderSongs
-          
-          const totalDuration = folderSongs.reduce((sum: number, song: Song) => sum + (song.duration || 0), 0)
-          const defaultFolders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais']
-          
-          folderInfos.push({
-            name: folderName,
-            displayName,
-            songCount: folderSongs.length,
-            totalDuration,
-            isDefault: defaultFolders.includes(folderName),
-            lastModified: new Date() as Date // In a real implementation, you'd get this from file stats
-          })
-        } catch (error) {
-          console.error(`Error loading songs for folder ${folderName}:`, error)
-        }
-      }
-
-      setFolders(folderInfos)
-      setSongs(allSongs)
-    } catch (error) {
-      console.error('Error loading folders:', error)
-      toast({
-        title: "Erro",
-        description: "Erro ao carregar pastas",
-        variant: "destructive",
-      })
-    } finally {
-      setLoading(false)
+  // Enhanced folder icons
+  const getFolderIcon = (folderName: string) => {
+    const iconMap: Record<string, React.ReactNode> = {
+      sinal: <Bell className="h-6 w-6 text-blue-600" />,
+      oracao: <Church className="h-6 w-6 text-purple-600" />,
+      hinos: <Music className="h-6 w-6 text-green-600" />,
+      entrada: <UserCheck className="h-6 w-6 text-orange-600" />,
+      especiais: <Star className="h-6 w-6 text-yellow-600" />
     }
+    return iconMap[folderName] || <Folder className="h-6 w-6 text-blue-600" />
   }
 
-  React.useEffect(() => {
-    loadFolders()
-  }, [])
-
-  const handleCreateFolder = async () => {
-    if (!newFolderName.trim()) {
-      toast({
-        title: "Nome obrigatório",
-        description: "Digite um nome para a pasta",
-        variant: "destructive",
-      })
-      return
-    }
-
-    if (!window.electronAPI?.fs) return
-
-    try {
-      const result = await window.electronAPI.fs.createMusicFolder(
-        newFolderName.trim(),
-        newFolderDisplayName.trim() || newFolderName.trim()
-      )
-
-      if (result.success) {
-        toast({
-          title: "Pasta criada",
-          description: `Pasta "${result.displayName}" criada com sucesso`,
-          variant: "success",
-        })
-        setCreateDialogOpen(false)
-        setNewFolderName('')
-        setNewFolderDisplayName('')
-        loadFolders()
-        onFoldersChanged?.()
-      } else {
-        toast({
-          title: "Erro",
-          description: result.error || "Erro ao criar pasta",
-          variant: "destructive",
-        })
-      }
-    } catch (error) {
-      console.error('Error creating folder:', error)
-      toast({
-        title: "Erro",
-        description: "Erro ao criar pasta",
-        variant: "destructive",
-      })
-    }
+  const handleFolderDoubleClick = (folder: typeof folders[0]) => {
+    setSelectedFolderDetail(folder)
+    setCurrentView('folder-detail')
+    onFolderSelect?.(folder.name)
   }
 
-  const handleRenameFolder = async () => {
-    if (!renameFolderName.trim()) {
-      toast({
-        title: "Nome obrigatório",
-        description: "Digite um nome para a pasta",
-        variant: "destructive",
-      })
-      return
-    }
-
-    if (!window.electronAPI?.fs) return
-
-    try {
-      const result = await window.electronAPI.fs.renameMusicFolder(
-        selectedFolderForAction,
-        renameFolderName.trim(),
-        renameFolderDisplayName.trim() || renameFolderName.trim()
-      )
-
-      if (result.success) {
-        toast({
-          title: "Pasta renomeada",
-          description: `Pasta renomeada para "${result.displayName}"`,
-          variant: "success",
-        })
-        setRenameDialogOpen(false)
-        setRenameFolderName('')
-        setRenameFolderDisplayName('')
-        setSelectedFolderForAction('')
-        loadFolders()
-        onFoldersChanged?.()
-      } else {
-        toast({
-          title: "Erro",
-          description: result.error || "Erro ao renomear pasta",
-          variant: "destructive",
-        })
-      }
-    } catch (error) {
-      console.error('Error renaming folder:', error)
-      toast({
-        title: "Erro",
-        description: "Erro ao renomear pasta",
-        variant: "destructive",
-      })
-    }
-  }
-
-  const handleDeleteFolder = async (folderName: string) => {
-    const folder = folders.find(f => f.name === folderName)
-    if (!folder) return
-
-    const confirmed = await confirm({
-      title: 'Excluir Pasta',
-      description: `Tem certeza que deseja excluir a pasta "${folder.displayName}"? Esta ação não pode ser desfeita.`,
-      confirmText: 'Excluir',
-      cancelText: 'Cancelar',
-      variant: 'destructive'
-    })
-
-    if (!confirmed) return
-
-    if (!window.electronAPI?.fs) return
-
-    try {
-      const result = await window.electronAPI.fs.deleteMusicFolder(folderName)
-
-      if (result.success) {
-        toast({
-          title: "Pasta excluída",
-          description: `Pasta "${folder.displayName}" excluída com sucesso`,
-          variant: "success",
-        })
-        loadFolders()
-        onFoldersChanged?.()
-      } else {
-        toast({
-          title: "Erro",
-          description: result.error || "Erro ao excluir pasta",
-          variant: "destructive",
-        })
-      }
-    } catch (error) {
-      console.error('Error deleting folder:', error)
-      toast({
-        title: "Erro",
-        description: "Erro ao excluir pasta",
-        variant: "destructive",
-      })
-    }
-  }
-
-  const formatDuration = (seconds: number): string => {
-    const hours = Math.floor(seconds / 3600)
-    const minutes = Math.floor((seconds % 3600) / 60)
-    const secs = seconds % 60
-
-    if (hours > 0) {
-      return `${hours}h ${minutes}m ${secs}s`
-    } else if (minutes > 0) {
-      return `${minutes}m ${secs}s`
-    } else {
-      return `${secs}s`
-    }
+  const handleBackToFolders = () => {
+    setCurrentView('folders')
+    setSelectedFolderDetail(null)
+    setSearchQuery('')
   }
 
   const toggleFolderExpansion = (folderName: string) => {
-    const newExpanded = new Set(expandedFolders)
-    if (newExpanded.has(folderName)) {
-      newExpanded.delete(folderName)
-    } else {
-      newExpanded.add(folderName)
-    }
-    setExpandedFolders(newExpanded)
+    setExpandedFolders(prev => {
+      const newSet = new Set(prev)
+      if (newSet.has(folderName)) {
+        newSet.delete(folderName)
+      } else {
+        newSet.add(folderName)
+      }
+      return newSet
+    })
   }
 
-  const handleFolderClick = (folderName: string) => {
-    onFolderSelect?.(folderName)
-  }
-
-  const openRenameDialog = (folderName: string) => {
-    const folder = folders.find(f => f.name === folderName)
-    if (folder) {
-      setSelectedFolderForAction(folderName)
-      // Use display name as the default for user-friendly editing
-      setRenameFolderName(folder.displayName)
-      setRenameFolderDisplayName(folder.displayName)
-      setRenameDialogOpen(true)
+  const handlePlaySong = async (song: Song) => {
+    if (window.electronAPI?.audio) {
+      try {
+        await window.electronAPI.audio.playSong(song)
+      } catch (error) {
+        console.error('Error playing song:', error)
+      }
     }
   }
+
+  // Filtering
+  const filteredFolders = folders.filter(folder =>
+    folder.displayName.toLowerCase().includes(searchQuery.toLowerCase())
+  )
+
+  const filteredFiles = selectedFolderDetail ? 
+    (files[selectedFolderDetail.name] || []).filter(file =>
+      file.name.toLowerCase().includes(searchQuery.toLowerCase())
+    ) : []
 
   if (loading) {
     return (
@@ -323,284 +152,421 @@ export function FolderManager({ onFolderSelect, selectedFolder, onFoldersChanged
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
-            <CardTitle className="flex items-center gap-2">
-              <Folder className="h-5 w-5" />
-              Gerenciador de Pastas
-            </CardTitle>
+            <div className="flex items-center gap-4">
+              {currentView === 'folder-detail' && (
+                <Button variant="ghost" size="sm" onClick={handleBackToFolders}>
+                  <ChevronLeft className="h-4 w-4 mr-2" />
+                  Voltar
+                </Button>
+              )}
+              <CardTitle className="flex items-center gap-2">
+                <Music className="h-5 w-5" />
+                {currentView === 'folders' ? 'Gerenciar Músicas' : `Pasta: ${selectedFolderDetail?.displayName}`}
+              </CardTitle>
+            </div>
+            
             <div className="flex items-center gap-2">
+              {/* Search */}
+              <div className="relative">
+                <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input
+                  placeholder={currentView === 'folders' ? "Buscar pastas..." : "Buscar arquivos..."}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="pl-8 w-64"
+                />
+              </div>
+              
+              {/* View Mode Toggle */}
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setViewMode(viewMode === 'list' ? 'details' : 'list')}
+                onClick={() => setViewMode(viewMode === 'grid' ? 'list' : 'grid')}
               >
-                {viewMode === 'list' ? 'Detalhes' : 'Lista'}
+                {viewMode === 'grid' ? <List className="h-4 w-4" /> : <Grid3X3 className="h-4 w-4" />}
               </Button>
-              <Dialog open={createDialogOpen} onOpenChange={setCreateDialogOpen}>
-                <DialogTrigger asChild>
-                  <Button size="sm">
-                    <FolderPlus className="h-4 w-4 mr-2" />
-                    Nova Pasta
-                  </Button>
-                </DialogTrigger>
-                <DialogContent>
-                  <DialogHeader>
-                    <DialogTitle>Criar Nova Pasta</DialogTitle>
-                    <DialogDescription>
-                      Crie uma nova pasta personalizada para organizar suas músicas.
-                    </DialogDescription>
-                  </DialogHeader>
-                  <div className="space-y-4">
-                    <div>
-                      <Label htmlFor="folder-name">Nome da Pasta</Label>
-                      <Input
-                        id="folder-name"
-                        value={newFolderName}
-                        onChange={(e) => setNewFolderName(e.target.value)}
-                        placeholder="ex: natal, formatura, eventos"
-                      />
-                    </div>
-                    <div>
-                      <Label htmlFor="folder-display-name">Nome de Exibição (opcional)</Label>
-                      <Input
-                        id="folder-display-name"
-                        value={newFolderDisplayName}
-                        onChange={(e) => setNewFolderDisplayName(e.target.value)}
-                        placeholder="ex: Músicas de Natal, Cerimônia de Formatura"
-                      />
-                    </div>
-                    <div className="flex justify-end gap-2">
-                      <Button variant="outline" onClick={() => setCreateDialogOpen(false)}>
-                        Cancelar
-                      </Button>
-                      <Button onClick={handleCreateFolder}>
-                        Criar Pasta
-                      </Button>
-                    </div>
-                  </div>
-                </DialogContent>
-              </Dialog>
+              
+              {/* Refresh */}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={loadFolders}
+                disabled={loading}
+              >
+                <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              </Button>
+              
+              {/* Context Actions */}
+              {currentView === 'folders' && (
+                <FolderCreationDialog onFolderCreated={(folderName) => onFolderSelect?.(folderName)} />
+              )}
+              
+              {currentView === 'folder-detail' && selectedFolderDetail && (
+                <Button 
+                  onClick={() => uploadFiles(selectedFolderDetail.name)}
+                  disabled={!!getOperationStatus(selectedFolderDetail.name)}
+                  className="flex items-center gap-2"
+                >
+                  <Upload className="h-4 w-4" />
+                  {getOperationStatus(selectedFolderDetail.name)?.type === 'upload' ? 'Enviando...' : 'Adicionar Músicas'}
+                </Button>
+              )}
             </div>
           </div>
+          
+          {/* Operation Status */}
+          {Object.values(operations).some(op => op.status === 'loading') && (
+            <Alert>
+              <AlertTriangle className="h-4 w-4" />
+              <AlertDescription>
+                {Object.values(operations)
+                  .filter(op => op.status === 'loading')
+                  .map(op => `${op.type === 'create' ? 'Criando' : op.type === 'upload' ? 'Enviando para' : 'Processando'} ${op.folderName}...`)
+                  .join(', ')
+                }
+              </AlertDescription>
+            </Alert>
+          )}
         </CardHeader>
+        
         <CardContent>
-          {viewMode === 'details' ? (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Nome</TableHead>
-                  <TableHead>Tipo</TableHead>
-                  <TableHead>Músicas</TableHead>
-                  <TableHead>Duração Total</TableHead>
-                  <TableHead>Ações</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {folders.map((folder) => (
-                  <React.Fragment key={folder.name}>
-                    <TableRow 
-                      className={`cursor-pointer hover:bg-muted/50 ${
-                        selectedFolder === folder.name ? 'bg-primary/10' : ''
-                      }`}
-                      onClick={() => handleFolderClick(folder.name)}
+          {currentView === 'folders' ? (
+            // Folders View
+            viewMode === 'grid' ? (
+              <div className="grid gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                {filteredFolders.map((folder) => {
+                  const operationStatus = getOperationStatus(folder.name)
+                  
+                  return (
+                    <Card 
+                      key={folder.name}
+                      className={`cursor-pointer hover:bg-muted/50 transition-colors relative ${
+                        selectedFolder === folder.name ? 'ring-2 ring-primary' : ''
+                      } ${operationStatus?.status === 'loading' ? 'opacity-70' : ''}`}
+                      onDoubleClick={() => !operationStatus && handleFolderDoubleClick(folder)}
                     >
-                      <TableCell>
+                      <CardContent className="p-4 flex flex-col items-center text-center space-y-3">
+                        <div className="flex-shrink-0 relative">
+                          {getFolderIcon(folder.name)}
+                          {operationStatus?.status === 'loading' && (
+                            <div className="absolute -top-1 -right-1">
+                              <RefreshCw className="h-3 w-3 animate-spin text-primary" />
+                            </div>
+                          )}
+                        </div>
+                        
+                        <div>
+                          <h3 className="font-medium text-sm truncate" title={folder.displayName}>
+                            {folder.displayName}
+                          </h3>
+                          <div className="flex items-center gap-2 text-xs text-muted-foreground mt-2">
+                            <span className="flex items-center gap-1">
+                              <Music className="h-3 w-3" />
+                              {folder.songCount}
+                            </span>
+                            {folder.totalDuration > 0 && (
+                              <span className="flex items-center gap-1">
+                                <Clock className="h-3 w-3" />
+                                {formatDuration(folder.totalDuration)}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1">
+                            <Badge variant={folder.isDefault ? "default" : "secondary"} className="text-xs">
+                              {folder.isDefault ? 'Padrão' : 'Personalizada'}
+                            </Badge>
+                          </div>
+                        </div>
+                        
+                        {!folder.isDefault && (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button 
+                                variant="ghost" 
+                                size="sm" 
+                                className="h-6 w-6 p-0 absolute top-2 right-2"
+                                disabled={!!operationStatus}
+                              >
+                                <MoreVertical className="h-3 w-3" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent>
+                              <DropdownMenuItem onClick={() => handleFolderDoubleClick(folder)}>
+                                <Folder className="h-4 w-4 mr-2" />
+                                Abrir
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem 
+                                onClick={() => uploadFiles(folder.name)}
+                                disabled={!!getOperationStatus(folder.name)}
+                              >
+                                <Upload className="h-4 w-4 mr-2" />
+                                Adicionar Músicas
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem 
+                                onClick={() => deleteFolder(folder.name)}
+                                className="text-red-600"
+                              >
+                                <FolderX className="h-4 w-4 mr-2" />
+                                Excluir
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
+                      </CardContent>
+                    </Card>
+                  )
+                })}
+              </div>
+            ) : (
+              // List View with Expand/Collapse
+              <div className="space-y-1">
+                {filteredFolders.map((folder) => {
+                  const isExpanded = expandedFolders.has(folder.name)
+                  const folderFiles = files[folder.name] || []
+                  const folderSongs = songs[folder.name] || []
+                  const operationStatus = getOperationStatus(folder.name)
+                  
+                  return (
+                    <div key={folder.name} className="border rounded-lg">
+                      {/* Folder Header */}
+                      <div 
+                        className={`flex items-center p-3 hover:bg-muted/50 cursor-pointer transition-colors ${
+                          selectedFolder === folder.name ? 'bg-primary/10' : ''
+                        } ${operationStatus?.status === 'loading' ? 'opacity-70' : ''}`}
+                        onClick={() => toggleFolderExpansion(folder.name)}
+                      >
+                        <Button 
+                          variant="ghost" 
+                          size="sm" 
+                          className="h-6 w-6 p-0 mr-2"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {isExpanded ? (
+                            <ChevronDown className="h-4 w-4" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4" />
+                          )}
+                        </Button>
+                        
+                        <div className="flex-shrink-0 mr-3 relative">
+                          {getFolderIcon(folder.name)}
+                          {operationStatus?.status === 'loading' && (
+                            <RefreshCw className="absolute -top-1 -right-1 h-3 w-3 animate-spin text-primary" />
+                          )}
+                        </div>
+                        
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-3">
+                            <h3 className="font-medium text-base truncate">
+                              {folder.displayName}
+                            </h3>
+                            <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                              <span className="flex items-center gap-1">
+                                <Music className="h-3 w-3" />
+                                {folder.songCount} músicas
+                              </span>
+                              {folder.totalDuration > 0 && (
+                                <span className="flex items-center gap-1">
+                                  <Clock className="h-3 w-3" />
+                                  {formatDuration(folder.totalDuration)}
+                                </span>
+                              )}
+                            </div>
+                            <Badge variant={folder.isDefault ? "default" : "secondary"} className="text-xs">
+                              {folder.isDefault ? 'Padrão' : 'Personalizada'}
+                            </Badge>
+                          </div>
+                        </div>
+                        
                         <div className="flex items-center gap-2">
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="h-4 w-4 p-0"
+                            className="h-8 w-8 p-0"
                             onClick={(e) => {
                               e.stopPropagation()
-                              toggleFolderExpansion(folder.name)
+                              uploadFiles(folder.name)
                             }}
+                            disabled={!!operationStatus}
                           >
-                            {expandedFolders.has(folder.name) ? (
-                              <ChevronDown className="h-3 w-3" />
-                            ) : (
-                              <ChevronRight className="h-3 w-3" />
-                            )}
+                            <Upload className="h-4 w-4" />
                           </Button>
-                          <Folder className="h-4 w-4 text-blue-600" />
-                          <span className="font-medium">{folder.displayName}</span>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <span className={`text-xs px-2 py-1 rounded ${
-                          folder.isDefault ? 'bg-green-100 text-green-800' : 'bg-blue-100 text-blue-800'
-                        }`}>
-                          {folder.isDefault ? 'Padrão' : 'Personalizada'}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-1">
-                          <Music className="h-3 w-3" />
-                          {folder.songCount}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-1">
-                          <Clock className="h-3 w-3" />
-                          {formatDuration(folder.totalDuration)}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
-                              <MoreVertical className="h-4 w-4" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem onClick={() => handleFolderClick(folder.name)}>
-                              <Folder className="h-4 w-4 mr-2" />
-                              Abrir
-                            </DropdownMenuItem>
-                            {!folder.isDefault && (
-                              <>
-                                <DropdownMenuSeparator />
-                                <DropdownMenuItem onClick={() => openRenameDialog(folder.name)}>
-                                  <FolderEdit className="h-4 w-4 mr-2" />
-                                  Renomear
+                          
+                          {!folder.isDefault && (
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button 
+                                  variant="ghost" 
+                                  size="sm" 
+                                  className="h-8 w-8 p-0"
+                                  onClick={(e) => e.stopPropagation()}
+                                  disabled={!!operationStatus}
+                                >
+                                  <MoreVertical className="h-4 w-4" />
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end">
+                                <DropdownMenuItem onClick={() => handleFolderDoubleClick(folder)}>
+                                  <Folder className="h-4 w-4 mr-2" />
+                                  Abrir
                                 </DropdownMenuItem>
+                                <DropdownMenuSeparator />
                                 <DropdownMenuItem 
-                                  onClick={() => handleDeleteFolder(folder.name)}
-                                  disabled={folder.songCount > 0}
+                                  onClick={() => deleteFolder(folder.name)}
                                   className="text-red-600"
                                 >
                                   <FolderX className="h-4 w-4 mr-2" />
                                   Excluir
                                   {folder.songCount > 0 && (
                                     <span className="ml-2 text-xs text-muted-foreground">
-                                      (contém {folder.songCount} músicas)
+                                      ({folder.songCount} músicas)
                                     </span>
                                   )}
                                 </DropdownMenuItem>
-                              </>
-                            )}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </TableCell>
-                    </TableRow>
-                    {expandedFolders.has(folder.name) && songs[folder.name] && (
-                      <>
-                        {songs[folder.name].map((song) => (
-                          <TableRow key={song.id} className="bg-muted/30">
-                            <TableCell>
-                              <div className="flex items-center gap-2 ml-8">
-                                <FileText className="h-3 w-3 text-muted-foreground" />
-                                <span className="text-sm">{song.title}</span>
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <span className="text-xs text-muted-foreground">Arquivo</span>
-                            </TableCell>
-                            <TableCell>
-                              <span className="text-xs text-muted-foreground">-</span>
-                            </TableCell>
-                            <TableCell>
-                              <span className="text-xs text-muted-foreground">
-                                {song.duration ? formatDuration(song.duration) : '-'}
-                              </span>
-                            </TableCell>
-                            <TableCell>
-                              <span className="text-xs text-muted-foreground">-</span>
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </>
-                    )}
-                  </React.Fragment>
-                ))}
-              </TableBody>
-            </Table>
-          ) : (
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-              {folders.map((folder) => (
-                <Card 
-                  key={folder.name}
-                  className={`cursor-pointer hover:bg-muted/50 transition-colors ${
-                    selectedFolder === folder.name ? 'ring-2 ring-primary' : ''
-                  }`}
-                  onClick={() => handleFolderClick(folder.name)}
-                >
-                  <CardContent className="p-4">
-                    <div className="flex flex-col items-center text-center space-y-2">
-                      <Folder className="h-12 w-12 text-blue-600" />
-                      <div>
-                        <p className="font-medium text-sm">{folder.displayName}</p>
-                        <p className="text-xs text-muted-foreground">
-                          {folder.songCount} músicas
-                        </p>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          )}
+                        </div>
                       </div>
-                      {!folder.isDefault && (
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="sm" className="h-6 w-6 p-0">
-                              <MoreVertical className="h-3 w-3" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent>
-                            <DropdownMenuItem onClick={() => openRenameDialog(folder.name)}>
-                              <FolderEdit className="h-4 w-4 mr-2" />
-                              Renomear
-                            </DropdownMenuItem>
-                            <DropdownMenuItem 
-                              onClick={() => handleDeleteFolder(folder.name)}
-                              disabled={folder.songCount > 0}
-                              className="text-red-600"
-                            >
-                              <FolderX className="h-4 w-4 mr-2" />
-                              Excluir
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
+                      
+                      {/* Expanded Files List */}
+                      {isExpanded && (
+                        <div className="border-t bg-muted/20">
+                          {folderSongs.length === 0 ? (
+                            <div className="p-6 text-center text-muted-foreground">
+                              <Music className="h-8 w-8 mx-auto mb-2 opacity-50" />
+                              <p className="text-sm">Pasta vazia</p>
+                            </div>
+                          ) : (
+                            <div className="p-2">
+                              {folderSongs.map((song) => (
+                                <div 
+                                  key={song.id}
+                                  className="flex items-center p-2 ml-8 hover:bg-muted/50 rounded transition-colors"
+                                >
+                                  <FileText className="h-4 w-4 text-blue-600 mr-3 flex-shrink-0" />
+                                  <div className="flex-1 min-w-0">
+                                    <h4 className="font-medium text-sm truncate" title={song.title}>
+                                      {song.title}
+                                    </h4>
+                                    <div className="flex items-center gap-2 text-xs text-muted-foreground mt-1">
+                                      <span>{song.filename}</span>
+                                      {song.duration && (
+                                        <>
+                                          <span>•</span>
+                                          <span>{formatDuration(song.duration)}</span>
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1">
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      className="h-6 w-6 p-0"
+                                      onClick={() => handlePlaySong(song)}
+                                    >
+                                      <Play className="h-3 w-3" />
+                                    </Button>
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      className="h-6 w-6 p-0 text-red-600 hover:text-red-700"
+                                      onClick={() => deleteFile(folder.name, song.filename)}
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                    </Button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       )}
                     </div>
-                  </CardContent>
-                </Card>
-              ))}
+                  )
+                })}
+              </div>
+            )
+          ) : (
+            // Folder Detail View
+            <div className="space-y-4">
+              {getOperationStatus(selectedFolderDetail?.name || '')?.status === 'loading' && (
+                <Alert>
+                  <RefreshCw className="h-4 w-4 animate-spin" />
+                  <AlertDescription>
+                    Processando arquivos...
+                  </AlertDescription>
+                </Alert>
+              )}
+              
+              {filteredFiles.length === 0 ? (
+                <div className="text-center py-12">
+                  <Music className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
+                  <h3 className="text-lg font-medium text-muted-foreground mb-2">
+                    {searchQuery ? 'Nenhum arquivo encontrado' : 'Pasta vazia'}
+                  </h3>
+                  <p className="text-sm text-muted-foreground mb-4">
+                    {searchQuery ? 'Tente uma busca diferente' : 'Adicione músicas para começar'}
+                  </p>
+                  {!searchQuery && selectedFolderDetail && (
+                    <Button onClick={() => uploadFiles(selectedFolderDetail.name)}>
+                      <Upload className="h-4 w-4 mr-2" />
+                      Adicionar Músicas
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div className={`grid gap-4 ${viewMode === 'grid' ? 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6' : 'grid-cols-1'}`}>
+                  {songs[selectedFolderDetail?.name || '']?.map((song) => (
+                    <Card key={song.id} className="hover:bg-muted/50 transition-colors">
+                      <CardContent className={`p-4 ${viewMode === 'list' ? 'flex items-center space-x-4' : 'flex flex-col items-center text-center space-y-2'}`}>
+                        <div className="flex-shrink-0">
+                          <FileText className={`${viewMode === 'grid' ? 'h-8 w-8' : 'h-5 w-5'} text-blue-600`} />
+                        </div>
+                        <div className={`${viewMode === 'list' ? 'flex-1 min-w-0' : ''}`}>
+                          <h4 className={`font-medium ${viewMode === 'list' ? 'text-sm' : 'text-xs'} truncate`} title={song.title}>
+                            {song.title}
+                          </h4>
+                          <div className={`flex items-center gap-2 text-xs text-muted-foreground ${viewMode === 'list' ? 'mt-1' : 'mt-1'}`}>
+                            <span>{song.filename}</span>
+                            {song.duration && (
+                              <>
+                                <span>•</span>
+                                <span>{formatDuration(song.duration)}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 w-6 p-0"
+                            onClick={() => handlePlaySong(song)}
+                          >
+                            <Play className="h-3 w-3" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 w-6 p-0 text-red-600 hover:text-red-700"
+                            onClick={() => deleteFile(selectedFolderDetail?.name || '', song.filename)}
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </Button>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </CardContent>
       </Card>
-
-      {/* Rename Dialog */}
-      <Dialog open={renameDialogOpen} onOpenChange={setRenameDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Renomear Pasta</DialogTitle>
-            <DialogDescription>
-              Altere o nome e o nome de exibição da pasta.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div>
-              <Label htmlFor="rename-folder-name">Nome da Pasta</Label>
-              <Input
-                id="rename-folder-name"
-                value={renameFolderName}
-                onChange={(e) => setRenameFolderName(e.target.value)}
-              />
-            </div>
-            <div>
-              <Label htmlFor="rename-folder-display-name">Nome de Exibição</Label>
-              <Input
-                id="rename-folder-display-name"
-                value={renameFolderDisplayName}
-                onChange={(e) => setRenameFolderDisplayName(e.target.value)}
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setRenameDialogOpen(false)}>
-                Cancelar
-              </Button>
-              <Button onClick={handleRenameFolder}>
-                Renomear
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
     </div>
   )
 }

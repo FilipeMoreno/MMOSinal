@@ -1,6 +1,6 @@
 import React from 'react'
-import { EnhancedFolderManager } from './EnhancedFolderManager'
+import { FolderManager } from './FolderManager'
 
 export function MusicManager() {
-  return <EnhancedFolderManager />
+  return <FolderManager />
 }

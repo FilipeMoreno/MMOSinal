@@ -978,24 +978,28 @@ ipcMain.handle('fs-get-all-music-folders', () => {
 
 ipcMain.handle('fs-create-music-folder', (_, folderName: string, displayName?: string) => {
   try {
-    // Sanitize folder name
-    const sanitizedName = folderName.replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase()
+    // Sanitize folder name (remove .toLowerCase() to maintain case sensitivity)
+    const sanitizedName = folderName.replace(/[^a-zA-Z0-9_-]/g, '_')
     
     if (!sanitizedName) {
       return { success: false, error: 'Nome de pasta inválido' }
     }
     
-    const folderPath = getMusicFolderPath(sanitizedName)
+    // Get folder path without creating it automatically
+    const musicPath = getMusicFolderPath() // Get base music path only
+    const folderPath = join(musicPath, sanitizedName)
     
+    // Check if folder exists BEFORE creating it
     if (existsSync(folderPath)) {
       return { success: false, error: 'Pasta já existe' }
     }
     
+    // Create folder only after validation
     mkdirSync(folderPath, { recursive: true })
     
     // Store display name in database settings if provided
-    if (displayName && displayName !== sanitizedName) {
-      database.setSetting(`folder_display_${sanitizedName}`, displayName)
+    if (displayName && displayName.trim()) {
+      database.setSetting(`folder_display_${sanitizedName}`, displayName.trim())
     }
     
     return { success: true, folderName: sanitizedName, displayName: displayName || sanitizedName }
