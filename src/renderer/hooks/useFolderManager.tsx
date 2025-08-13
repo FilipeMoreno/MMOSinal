@@ -143,7 +143,7 @@ export function useFolderManager({ onFoldersChanged, onFolderSelect }: UseFolder
           }
           
           const totalDuration = folderSongs.reduce((sum: number, song: Song) => sum + (song.duration || 0), 0)
-          const defaultFolders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais']
+          const defaultFolders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais', 'emergencia']
           
           folderInfos.push({
             name: folderName,

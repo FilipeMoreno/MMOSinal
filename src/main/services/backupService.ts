@@ -2,6 +2,7 @@ import { app, dialog, BrowserWindow } from 'electron'
 import { join } from 'path'
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSync } from 'fs'
 import { database } from '../database/database'
+import { loggingService } from './loggingService'
 
 // Use require for JSZip to avoid TypeScript import issues
 const JSZip = require('jszip')
@@ -911,8 +912,10 @@ export class BackupService {
       }, intervalMs)
       
       console.log(`Auto backup started with ${backupInterval}h interval`)
-    } catch (error) {
+      loggingService.info(`Auto backup started with ${backupInterval}h interval`, 'BACKUP_SERVICE')
+    } catch (error: any) {
       console.error('Error starting auto backup:', error)
+      loggingService.error('Error starting auto backup', 'BACKUP_SERVICE', { error: error.message })
     }
   }
 

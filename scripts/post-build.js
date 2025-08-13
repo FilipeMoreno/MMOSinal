@@ -75,7 +75,10 @@ try {
   const filesToFix = [
     path.join('dist-main', 'main.js'),
     path.join('dist-main', 'database', 'database.js'),
-    path.join('dist-main', 'services', 'timeService.js')
+    path.join('dist-main', 'services', 'timeService.js'),
+    path.join('dist-main', 'services', 'loggingService.js'),
+    path.join('dist-main', 'services', 'audioService.js'),
+    path.join('dist-main', 'services', 'schedulerService.js')
   ];
 
   filesToFix.forEach(filePath => {

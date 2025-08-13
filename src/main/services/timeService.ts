@@ -2,6 +2,7 @@
 
 import { app, net } from 'electron'
 import { ErrorLogger } from '../../shared/errorCodes'
+import { loggingService } from './loggingService'
 // --- ALTERADO ---
 // Importamos a nova biblioteca e removemos a antiga 'sntp'.
 import { NtpTimeSync } from 'ntp-time-sync'
@@ -54,9 +55,11 @@ export class TimeService {
 
   private async initialize() {
     ErrorLogger.info('Time Service: Initializing...', null, 'TimeService.initialize')
+    await loggingService.info('Initializing Time Service', 'TIME_SERVICE')
     await this.syncTime()
     this.setupPeriodicSync()
     ErrorLogger.success('Time Service: Initialized', null, 'TimeService.initialize')
+    await loggingService.info('Time Service initialized successfully', 'TIME_SERVICE')
   }
 
   private setupPeriodicSync() {
@@ -122,6 +125,7 @@ export class TimeService {
   
   private async syncTime(): Promise<boolean> {
     ErrorLogger.info('Time Service: Starting time synchronization (NTP primary)...', null, 'TimeService.syncTime')
+    await loggingService.info('Starting time synchronization', 'TIME_SERVICE')
     
     let serverTime = await this.fetchTimeFromNTP()
     let sourceName = 'NTP (ntp-time-sync)'
@@ -154,6 +158,8 @@ export class TimeService {
         source: sourceName,
         offsetChange
       }, 'TimeService.syncTime')
+      
+      await loggingService.info(`Time synchronized with ${sourceName}`, 'TIME_SERVICE', { offsetMinutes, sourceName })
       
       if (Math.abs(offsetMinutes) > 1) {
         ErrorLogger.warning(`Time Service: Significant time difference detected`, { offsetMinutes }, 'TimeService.syncTime')

@@ -2,6 +2,7 @@ import * as cron from 'node-cron'
 import { database } from '../database/database'
 import { audioService } from './audioService'
 import { timeService } from './timeService'
+import { loggingService } from './loggingService'
 import type { Schedule } from '../../shared/types'
 
 interface ScheduledTask {
@@ -19,11 +20,14 @@ export class SchedulerService {
     if (this.isInitialized) return
 
     try {
+      await loggingService.info('Initializing SchedulerService', 'SCHEDULER')
+      
       // Verifica se deve iniciar agendamentos automaticamente
       const autoStart = database.getSetting('auto_start')
       const shouldAutoStart = autoStart === '1'
       
       console.log(`Scheduler initialize - Auto start: ${shouldAutoStart}`)
+      await loggingService.info(`Scheduler auto-start: ${shouldAutoStart}`, 'SCHEDULER')
       
       if (shouldAutoStart) {
         // Carrega todos os agendamentos ativos do banco
@@ -34,15 +38,26 @@ export class SchedulerService {
         }
         
         console.log(`Scheduler initialized with ${schedules.length} active schedules (auto-start enabled)`)
+        await loggingService.logSchedulerOperation('initialize', undefined, true, { 
+          activeSchedules: schedules.length, 
+          autoStart: true 
+        })
       } else {
         console.log('Scheduler initialized but auto-start is disabled')
+        await loggingService.logSchedulerOperation('initialize', undefined, true, { 
+          activeSchedules: 0, 
+          autoStart: false 
+        })
       }
 
       this.isInitialized = true
       this.startTimeMonitoring()
       this.registerTimeChangeCallback()
-    } catch (error) {
+      
+      await loggingService.info('SchedulerService initialized successfully', 'SCHEDULER')
+    } catch (error: any) {
       console.error('Error initializing scheduler:', error)
+      await loggingService.logSchedulerOperation('initialize', undefined, false, { error: error.message })
       throw error
     }
   }
@@ -75,6 +90,11 @@ export class SchedulerService {
       this.scheduledTasks.set(schedule.id, { schedule, task })
       
       console.log(`Schedule added: ${schedule.id} - ${this.getDayName(schedule.day_of_week)} ${schedule.time}`)
+      await loggingService.logSchedulerOperation('add', schedule.id, true, { 
+        day: this.getDayName(schedule.day_of_week), 
+        time: schedule.time,
+        folder: schedule.folder 
+      })
       return true
     } catch (error) {
       console.error('Error adding schedule:', error)
@@ -149,6 +169,12 @@ export class SchedulerService {
 
     try {
       console.log(`Executing schedule: ${schedule.id} - ${this.getDayName(schedule.day_of_week)} ${schedule.time} for ${schedule.duration_seconds}s`)
+      await loggingService.logSchedulerOperation('execute', schedule.id, true, { 
+        day: this.getDayName(schedule.day_of_week), 
+        time: schedule.time, 
+        duration: schedule.duration_seconds,
+        folder: schedule.folder 
+      })
       
       // Notifica que é um sinal agendado (se houver janela principal)
       const mainWindow = audioService.getMainWindow()
@@ -181,6 +207,7 @@ export class SchedulerService {
             }
             
             console.log(`Schedule stopped preserving position after ${schedule.duration_seconds}s: ${schedule.id}`)
+            await loggingService.logSchedulerOperation('stop', schedule.id, true, { duration: schedule.duration_seconds })
           } catch (error) {
             console.error('Error stopping scheduled playback:', error)
           }

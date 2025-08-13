@@ -4,17 +4,20 @@ import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { SettingsManager } from '../components/SettingsManager'
 import { Label } from '../components/ui/label'
+import LogViewer from '../components/LogViewer'
 
 interface SettingsPageProps {
   onThemeChange: () => void
   currentTheme: 'light' | 'dark'
   onNavigateBack: () => void
+  onShortcutsChanged?: () => void
 }
 
-function SettingsPage({ onThemeChange, currentTheme, onNavigateBack }: SettingsPageProps) {
+function SettingsPage({ onThemeChange, currentTheme, onNavigateBack, onShortcutsChanged }: SettingsPageProps) {
   const [licenseStatus, setLicenseStatus] = useState<any>(null)
   const [licenseInfo, setLicenseInfo] = useState<any>(null)
   const [loading, setLoading] = useState(true)
+  const [showLogs, setShowLogs] = useState(false)
 
   const loadLicenseInfo = async () => {
     if (!window.electronAPI?.license) return
@@ -82,7 +85,28 @@ function SettingsPage({ onThemeChange, currentTheme, onNavigateBack }: SettingsP
         </header>
         
         <main>
-          <SettingsManager onThemeChange={onThemeChange} currentTheme={currentTheme} />
+          <SettingsManager onThemeChange={onThemeChange} currentTheme={currentTheme} onShortcutsChanged={onShortcutsChanged} />
+
+          {/* Seção de Logs */}
+          <Card className="mt-8">
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <CardTitle>Logs do Sistema</CardTitle>
+                <Button 
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setShowLogs(!showLogs)}
+                >
+                  {showLogs ? 'Ocultar' : 'Mostrar'} Logs
+                </Button>
+              </div>
+            </CardHeader>
+            {showLogs && (
+              <CardContent>
+                <LogViewer />
+              </CardContent>
+            )}
+          </Card>
 
           <Card className="mt-8">
             <CardHeader>

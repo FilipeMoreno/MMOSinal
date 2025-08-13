@@ -1,21 +1,25 @@
 import React from 'react'
-import { Settings, Volume2, Info, Sun, Moon, AlertTriangle, RotateCcw, Clock, RefreshCw, Database } from 'lucide-react'
+import { Settings, Volume2, Info, Sun, Moon, AlertTriangle, RotateCcw, Clock, RefreshCw, Database, Keyboard, Shield } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Button } from './ui/button'
 import { Slider } from './ui/slider'
 import { Switch } from './ui/switch'
 import { Label } from './ui/label'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs'
 import { useConfirmDialog } from '../hooks/useConfirmDialog'
 import { useToast } from '../hooks/useToast'
 import { useSyncedTime } from '../hooks/useSyncedTime'
 import { BackupManager } from './BackupManager'
+import { ShortcutsConfig } from './ShortcutsConfig'
+import { LicenseManager } from './LicenseManager'
 
 interface SettingsManagerProps {
   onThemeChange?: () => void
   currentTheme?: 'light' | 'dark'
+  onShortcutsChanged?: () => void
 }
 
-export function SettingsManager({ onThemeChange, currentTheme = 'light' }: SettingsManagerProps) {
+export function SettingsManager({ onThemeChange, currentTheme = 'light', onShortcutsChanged }: SettingsManagerProps) {
   const { toast } = useToast()
   const { confirm } = useConfirmDialog()
   const { syncStatus, timeDifference, forceSync } = useSyncedTime()
@@ -431,7 +435,31 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light' }: Setti
   }, [])
 
   return (
-    <div className="space-y-8 mx-auto">
+    <Tabs defaultValue="general" className="space-y-6">
+      <TabsList className="grid w-full grid-cols-5">
+        <TabsTrigger value="general" className="flex items-center gap-2">
+          <Settings className="h-4 w-4" />
+          Geral
+        </TabsTrigger>
+        <TabsTrigger value="shortcuts" className="flex items-center gap-2">
+          <Keyboard className="h-4 w-4" />
+          Atalhos
+        </TabsTrigger>
+        <TabsTrigger value="backup" className="flex items-center gap-2">
+          <Database className="h-4 w-4" />
+          Backup
+        </TabsTrigger>
+        <TabsTrigger value="license" className="flex items-center gap-2">
+          <Shield className="h-4 w-4" />
+          Licença
+        </TabsTrigger>
+        <TabsTrigger value="system" className="flex items-center gap-2">
+          <Info className="h-4 w-4" />
+          Sistema
+        </TabsTrigger>
+      </TabsList>
+
+      <TabsContent value="general" className="space-y-8 mx-auto">
       {/* Configurações de Áudio */}
       <Card className="shadow-sm">
         <CardHeader>
@@ -638,19 +666,31 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light' }: Setti
           </div>
         </CardContent>
       </Card>
+      </TabsContent>
 
-      {/* Backup e Restauração
-      <Card className="shadow-sm border-blue-200 bg-blue-50/20">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Database className="h-5 w-5" />
-            Backup e Restauração
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <BackupManager />
-        </CardContent>
-      </Card> */}
+      <TabsContent value="shortcuts">
+        <ShortcutsConfig onShortcutsChanged={onShortcutsChanged} />
+      </TabsContent>
+
+      <TabsContent value="backup">
+        <Card className="shadow-sm border-blue-200 bg-blue-50/20">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Database className="h-5 w-5" />
+              Backup e Restauração
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <BackupManager />
+          </CardContent>
+        </Card>
+      </TabsContent>
+
+      <TabsContent value="license">
+        <LicenseManager onLicenseChanged={onShortcutsChanged} />
+      </TabsContent>
+
+      <TabsContent value="system">
 
       {/* Zona Perigosa */}
       <Card className="shadow-sm border-red-200 bg-red-50/50">
@@ -820,6 +860,7 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light' }: Setti
         </CardContent>
       </Card>
 
-    </div>
+      </TabsContent>
+    </Tabs>
   )
 }

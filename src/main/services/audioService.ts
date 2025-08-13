@@ -4,6 +4,7 @@ import { join } from 'path'
 import { app } from 'electron'
 import { database } from '../database/database'
 import type { Song, MusicFolder } from '../../shared/types'
+import { loggingService } from './loggingService'
 
 export interface AudioState {
   isPlaying: boolean
@@ -32,13 +33,23 @@ export class AudioService {
   constructor() {}
 
   async initialize(): Promise<void> {
-    await this.loadVolumeFromSettings()
-    await this.loadLastPlayedSong()
-    console.log('AudioService initialized. Last song loaded from position:', this.state.position)
-    
-    if (this.currentSong && this.state.position > 0) {
-      console.log('Preloading audio for resumed playback:', this.currentSong.title)
-      await this.preloadAudioForResume()
+    try {
+      await loggingService.info('Initializing AudioService', 'AUDIO')
+      
+      await this.loadVolumeFromSettings()
+      await this.loadLastPlayedSong()
+      console.log('AudioService initialized. Last song loaded from position:', this.state.position)
+      
+      if (this.currentSong && this.state.position > 0) {
+        console.log('Preloading audio for resumed playback:', this.currentSong.title)
+        await this.preloadAudioForResume()
+        await loggingService.logAudioOperation('preload_resume', this.currentSong.filename, true)
+      }
+      
+      await loggingService.info('AudioService initialized successfully', 'AUDIO')
+    } catch (error: any) {
+      await loggingService.logAudioOperation('initialize', undefined, false, { error: error.message })
+      throw error
     }
   }
 
@@ -102,6 +113,13 @@ export class AudioService {
 
   async playSong(song: Song, executionType: 'manual' | 'scheduled' = 'manual'): Promise<boolean> {
     try {
+      await loggingService.logAudioOperation(`play_song_${executionType}`, song.filename, true, { 
+        songId: song.id, 
+        title: song.title, 
+        folder: song.folder,
+        executionType 
+      })
+      
       if (this.state.isPlaying || (this.state.isPaused && this.currentSong?.id !== song.id)) {
         this.stop(false)
       }
@@ -119,7 +137,11 @@ export class AudioService {
         } else {
           startPosition = 0
           // Don't reset position in database for manual playback
-          console.log(`Starting new manual playback from beginning`)
+          await loggingService.info('Starting new manual playback from beginning', 'AUDIO', {
+            songId: song.id,
+            title: song.title,
+            executionType
+          })
         }
       }
       
@@ -142,7 +164,14 @@ export class AudioService {
       database.logExecution({ song_played: song.title, type: executionType, schedule_id: executionType === 'scheduled' ? database.getSetting('last_schedule_id') : undefined })
       this.startPositionUpdater()
 
-      console.log(`Playing ${executionType} song: ${song.title} from position ${startPosition}s`)
+      await loggingService.info(`Playing ${executionType} song: ${song.title} from position ${startPosition}s`, 'AUDIO', {
+        songId: song.id,
+        title: song.title,
+        filename: song.filename,
+        folder: song.folder,
+        executionType,
+        startPosition
+      })
       return true
     } catch (error) {
       console.error('Error playing song:', error)
@@ -152,8 +181,13 @@ export class AudioService {
 
   async playFromFolder(folder: MusicFolder, executionType: 'manual' | 'scheduled' = 'manual'): Promise<boolean> {
     try {
+      await loggingService.logAudioOperation(`play_from_folder_${executionType}`, folder, true, { folder, executionType })
+      
       const songs = database.getSongsByFolder(folder)
-      if (songs.length === 0) return false
+      if (songs.length === 0) {
+        await loggingService.logAudioOperation(`play_from_folder_${executionType}`, folder, false, { error: 'No songs in folder' })
+        return false
+      }
 
       if (executionType === 'scheduled') {
         if (this.state.isPlaying || this.state.isPaused) {
@@ -183,6 +217,10 @@ export class AudioService {
 
   pause(): boolean {
     if (this.state.isPlaying) {
+      loggingService.logAudioOperation('pause', this.currentSong?.filename, true, { 
+        songId: this.currentSong?.id,
+        position: this.state.position 
+      })
       this.mainWindow?.webContents.send('audio-pause')
       this.state.isPlaying = false
       this.state.isPaused = true
@@ -195,6 +233,10 @@ export class AudioService {
 
   resume(): boolean {
     if (this.state.isPaused && this.currentSong) {
+      loggingService.logAudioOperation('resume', this.currentSong.filename, true, { 
+        songId: this.currentSong.id,
+        position: this.state.position 
+      })
       this.mainWindow?.webContents.send('audio-resume')
       this.state.isPlaying = true
       this.state.isPaused = false
@@ -207,6 +249,11 @@ export class AudioService {
 
   stop(resetPosition = true): boolean {
     if (this.state.isPlaying || this.state.isPaused) {
+      loggingService.logAudioOperation('stop', this.currentSong?.filename, true, { 
+        songId: this.currentSong?.id,
+        position: this.state.position,
+        resetPosition 
+      })
       this.mainWindow?.webContents.send('audio-stop')
       
       // Only save position for scheduled playback
@@ -233,6 +280,8 @@ export class AudioService {
   }
 
   setVolume(volume: number): boolean {
+    loggingService.logAudioOperation('set_volume', undefined, true, { volume, normalizedVolume: volume / 100 })
+    
     const normalizedVolume = Math.max(0, Math.min(1, volume / 100))
     this.volume = normalizedVolume
     this.state.volume = volume
@@ -374,8 +423,13 @@ export class AudioService {
     this.state.isPlaying = false
     this.state.isPaused = false
 
-    // Toca a próxima música independentemente do modo (manual ou agendado)
-    // O schedulerService irá parar a reprodução quando o tempo total do agendamento acabar.
+    // For hymns folder, stop playback after one song (single-play behavior)
+    if (this.currentSong.folder === 'hinos') {
+      console.log('Hymn ended, stopping playback (single-play mode)')
+      return false
+    }
+
+    // For other folders, continue playing next song for continuity
     console.log('Song ended, playing next song in folder to ensure continuity.')
     return await this.playNext(this.currentSong.folder, this.state.executionType)
   }

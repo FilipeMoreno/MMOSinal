@@ -1,5 +1,5 @@
 import React from 'react'
-import { Clock, Bell, Activity, Music, Calendar } from 'lucide-react'
+import { Clock, Bell, Activity, Music, Calendar, AlertTriangle } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
 import { Button } from './components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs'
@@ -11,24 +11,35 @@ import { HinoNacionalDialog } from './components/HinoNacionalDialog'
 import { HinoColegioDialog } from './components/HinoColegioDialog'
 import { FundoOracaoDialog } from './components/FundoOracaoDialog'
 import { SinalManualDialog } from './components/SinalManualDialog'
+import { DynamicShortcutDialog } from './components/DynamicShortcutDialog'
 import { AudioPopup } from './components/AudioPopup'
+import { ShortcutButtons } from './components/ShortcutButtons'
+import { EmergencyMode } from './components/EmergencyMode'
+import { EmergencyButton } from './components/EmergencyButton'
+import { EmergencyStateProvider, useEmergencyState } from './hooks/useEmergencyState'
 import { useRendererAudio } from './hooks/useRendererAudio'
 import { ConfirmDialogProvider } from './hooks/useConfirmDialog'
 import { useSyncedTime } from './hooks/useSyncedTime'
+import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { Toaster } from './components/ui/toaster'
 import SettingsPage from './pages/SettingsPage'
 import BackupPage from './pages/BackupPage'
 import ShortcutConfigPage from './pages/ShortcutConfigPage'
 import AboutPage from './pages/AboutPage'
-import { LicenseScreen } from './pages/LicenseScreen'
 import SetupPage from './pages/SetupPage'
 
-function App() {
+function AppContent() {
   // Initialize renderer-side audio handler (now using Web Audio API)
   useRendererAudio()
   
+  // Emergency state hook
+  const { emergencyState, activateEmergency, deactivateEmergency } = useEmergencyState()
+  
   // Use synced time instead of system time
   const { currentTime, syncStatus, timeDifference, forceSync } = useSyncedTime()
+  
+  // Initialize keyboard shortcuts
+  const { shortcuts, isEnabled: shortcutsEnabled, setIsEnabled: setShortcutsEnabled, loadShortcuts } = useKeyboardShortcuts()
   
   const [theme, setTheme] = React.useState<'light' | 'dark'>('light')
   const [activeTab, setActiveTab] = React.useState('dashboard')
@@ -49,19 +60,24 @@ function App() {
     hinoNacional: false,
     hinoColegio: false,
     fundoOracao: false,
-    sinalManual: false
+    sinalManual: false,
+    dynamicShortcut: false
   })
+  
+  // Current shortcut for dynamic dialog
+  const [currentShortcut, setCurrentShortcut] = React.useState<any>(null)
   
   // Audio popup state
   const [audioPopup, setAudioPopup] = React.useState<{
     show: boolean
     title: string
-    type: 'hino-nacional' | 'hino-colegio' | 'fundo-oracao' | 'sinal-manual' | null
+    type: 'hino-nacional' | 'hino-colegio' | 'fundo-oracao' | 'sinal-manual' | 'emergency' | null
   }>({
     show: false,
     title: '',
     type: null
   })
+  
 
   const [updateDialogState, setUpdateDialogState] = React.useState<{
     show: boolean;
@@ -78,10 +94,7 @@ function App() {
   })
 
   const [needsSetup, setNeedsSetup] = React.useState(true) // Assume setup is needed until checked
-  const [showLicenseScreenAfterSetup, setShowLicenseScreenAfterSetup] = React.useState(false)
   const [isLicensed, setIsLicensed] = React.useState<boolean>(false)
-  const [licenseInfo, setLicenseInfo] = React.useState<any>(null)
-  const [trialInfo, setTrialInfo] = React.useState<any>(null)
 
   // Check for first run and license status
   React.useEffect(() => {
@@ -92,14 +105,8 @@ function App() {
         setNeedsSetup(isFirstRun)
 
         if (!isFirstRun) {
-          const [status, info, trial] = await Promise.all([
-            window.electronAPI.license.getStatus(),
-            window.electronAPI.license.getInfo(),
-            window.electronAPI.license.getTrialInfo()
-          ])
+          const status = await window.electronAPI.license.getStatus()
           setIsLicensed(status.licensed)
-          setLicenseInfo(info.licenseInfo)
-          setTrialInfo(trial)
         }
       } catch (error) {
         console.error('Error checking app status:', error)
@@ -572,17 +579,19 @@ function App() {
 Esta versão representa um sistema de atualização completamente refeito e profissional, oferecendo uma experiência de usuário moderna e confiável.`
   }
 
-  const handleShowLicenseScreen = () => {
-    setCurrentPage('main')
-    // Força a exibição da tela de licença temporariamente
-    setIsLicensed(false)
-  }
-
   const handleStart = async () => {
     if (!window.electronAPI?.settings) return
     await window.electronAPI.settings.setFirstRunDone()
     setNeedsSetup(false)
-    setShowLicenseScreenAfterSetup(true) // Show license screen next
+    
+    // Check license status after setup
+    try {
+      const status = await window.electronAPI.license.getStatus()
+      setIsLicensed(status.licensed)
+    } catch (error) {
+      console.error('Error checking license:', error)
+      setIsLicensed(false)
+    }
   }
 
   const handleRestore = async () => {
@@ -592,26 +601,11 @@ Esta versão representa um sistema de atualização completamente refeito e prof
     setCurrentPage('backup') // Go to backup page
   }
 
-  const handleLicenseActivated = async () => {
-    if (!window.electronAPI?.license) return
-    const [status, info, trial] = await Promise.all([
-      window.electronAPI.license.getStatus(),
-      window.electronAPI.license.getInfo(),
-      window.electronAPI.license.getTrialInfo()
-    ])
-    setIsLicensed(status.licensed)
-    setLicenseInfo(info.licenseInfo)
-    setTrialInfo(trial)
-    setShowLicenseScreenAfterSetup(false) // Hide license screen and show main app
-  }
-
   if (needsSetup) {
     return <SetupPage onStart={handleStart} onRestore={handleRestore} />
   }
 
-  if (showLicenseScreenAfterSetup || !isLicensed) {
-    return <LicenseScreen onLicenseActivated={handleLicenseActivated} />
-  }
+  // License check is now handled in settings page
 
   if (currentPage === 'settings') {
     return (
@@ -621,6 +615,7 @@ Esta versão representa um sistema de atualização completamente refeito e prof
             onThemeChange={toggleTheme} 
             currentTheme={theme} 
             onNavigateBack={handleNavigateBack}
+            onShortcutsChanged={loadShortcuts}
           />
           <Toaster />
         </div>
@@ -674,51 +669,14 @@ Esta versão representa um sistema de atualização completamente refeito e prof
             <Button variant="outline" onClick={toggleTheme}>
               {theme === 'light' ? '🌙' : '☀️'} {theme === 'light' ? 'Escuro' : 'Claro'}
             </Button>
-            <Button variant="outline" onClick={() => setCurrentPage('shortcuts')}>
-              ⚙️ Atalhos
-            </Button>
-            {/* Botão de ativação de licença para usuários em trial */}
-            {isLicensed && !licenseInfo && trialInfo && !trialInfo.isExpired && (
-              <Button variant="outline" onClick={handleShowLicenseScreen} className="border-orange-300 text-orange-600 hover:bg-orange-50">
-                🔑 Ativar Licença
-              </Button>
-            )}
             <Button onClick={() => openDialog('sinalManual')}>Sinal Manual</Button>
           </div>
         </header>
         
         <main>
-          {/* Trial Banner */}
-          {isLicensed && !licenseInfo && trialInfo && !trialInfo.isExpired && (
-            <div className="mb-6 p-4 bg-gradient-to-r from-orange-50 to-yellow-50 border border-orange-200 rounded-lg">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="flex items-center justify-center w-10 h-10 bg-orange-100 rounded-full">
-                    <span className="text-lg">🎯</span>
-                  </div>
-                  <div>
-                    <h3 className="font-semibold text-orange-800">
-                      Período de Demonstração Ativo
-                    </h3>
-                    <p className="text-sm text-orange-700">
-                      Você tem {Math.max(0, trialInfo.maxDays - trialInfo.daysUsed)} dias restantes para testar todas as funcionalidades.
-                    </p>
-                  </div>
-                </div>
-                <div className="flex gap-2">
-                  <Button 
-                    onClick={handleShowLicenseScreen}
-                    className="bg-orange-600 hover:bg-orange-700 text-white"
-                  >
-                    🔑 Ativar Licença
-                  </Button>
-                </div>
-              </div>
-            </div>
-          )}
 
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-            <TabsList className="grid w-full grid-cols-3">
+            <TabsList className="grid w-full grid-cols-4">
               <TabsTrigger value="dashboard" className="flex items-center gap-2">
                 <Activity className="h-4 w-4" />
                 Dashboard
@@ -731,9 +689,55 @@ Esta versão representa um sistema de atualização completamente refeito e prof
                 <Calendar className="h-4 w-4" />
                 Horários
               </TabsTrigger>
+              <TabsTrigger value="emergencia" className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4" />
+                Emergência
+              </TabsTrigger>
             </TabsList>
             
             <TabsContent value="dashboard" className="space-y-6">
+              {/* Emergency Status Indicator */}
+              {emergencyState.isActive && emergencyState.activeType && (
+                <Card className="border-red-500 bg-red-50 animate-pulse">
+                  <CardContent className="p-4">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <AlertTriangle className="h-5 w-5 text-red-600" />
+                        <div>
+                          <h4 className="font-bold text-red-600">
+                            🚨 EMERGÊNCIA ATIVA: {emergencyState.activeType.name.toUpperCase()}
+                          </h4>
+                          <p className="text-sm text-red-700">{emergencyState.activeType.description}</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <div className="text-right">
+                          <p className="font-mono text-lg text-red-600">
+                            {Math.floor(emergencyState.duration / 60).toString().padStart(2, '0')}:
+                            {(emergencyState.duration % 60).toString().padStart(2, '0')}
+                          </p>
+                          <p className="text-xs text-red-600">Duração</p>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          onClick={async () => {
+                            // Stop emergency audio
+                            if (window.electronAPI?.audio) {
+                              await window.electronAPI.audio.stop()
+                            }
+                            deactivateEmergency()
+                            setAudioPopup({ show: false, title: '', type: null })
+                          }}
+                        >
+                          Finalizar
+                        </Button>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+              
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <Card>
                   <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
@@ -860,40 +864,42 @@ Esta versão representa um sistema de atualização completamente refeito e prof
               </div>
 
               {/* Quick Actions */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <Button 
-                  variant="outline" 
-                  className="h-20 flex flex-col gap-2"
-                  onClick={() => openDialog('sinalManual')}
-                >
-                  <Bell className="h-6 w-6" />
-                  <span>Sinal Manual</span>
-                </Button>
-                <Button 
-                  variant="outline" 
-                  className="h-20 flex flex-col gap-2"
-                  onClick={() => openDialog('hinoNacional')}
-                >
-                  <span className="text-lg">🎵</span>
-                  <span>Hino Nacional</span>
-                </Button>
-                <Button 
-                  variant="outline" 
-                  className="h-20 flex flex-col gap-2"
-                  onClick={() => openDialog('hinoColegio')}
-                >
-                  <span className="text-lg">🏫</span>
-                  <span>Hino do Colégio</span>
-                </Button>
-                <Button 
-                  variant="outline" 
-                  className="h-20 flex flex-col gap-2"
-                  onClick={() => openDialog('fundoOracao')}
-                >
-                  <span className="text-lg">🙏</span>
-                  <span>Fundo Oração</span>
-                </Button>
-              </div>
+              <ShortcutButtons 
+                shortcuts={shortcuts} 
+                onShortcutClick={(shortcut) => {
+                  console.log(`Shortcut executed: ${shortcut.name}`)
+                  // Reload shortcuts after execution to update any changes
+                  loadShortcuts()
+                }}
+                onOpenDialog={(dialogType, shortcut) => {
+                  console.log(`Opening dialog: ${dialogType} for shortcut: ${shortcut.name}`)
+                  if (dialogType === 'dynamicShortcut') {
+                    setCurrentShortcut(shortcut)
+                  }
+                  openDialog(dialogType as keyof typeof dialogStates)
+                }}
+                onReorderShortcuts={loadShortcuts}
+                isDraggable={true}
+                emergencyButton={
+                  <EmergencyButton
+                    className="h-20 w-full"
+                    onEmergencyActivated={(type) => {
+                      activateEmergency({
+                        id: type,
+                        name: type,
+                        description: `Emergência ${type}`,
+                        color: 'text-red-600'
+                      })
+                      setAudioPopup({
+                        show: true,
+                        title: '🚨 EMERGÊNCIA ATIVA',
+                        type: 'emergency'
+                      })
+                    }}
+                    onOpenFullMode={() => setActiveTab('emergencia')}
+                  />
+                }
+              />
               
               {/* Audio Player */}
               <div className="mt-8">
@@ -907,6 +913,10 @@ Esta versão representa um sistema de atualização completamente refeito e prof
             
             <TabsContent value="horarios">
               <ScheduleManager />
+            </TabsContent>
+            
+            <TabsContent value="emergencia">
+              <EmergencyMode />
             </TabsContent>
             
           </Tabs>
@@ -938,6 +948,23 @@ Esta versão representa um sistema de atualização completamente refeito e prof
           onForceClose={() => {
             setDialogStates(prev => ({ ...prev, sinalManual: false }))
             setAudioPopup({ show: false, title: '', type: null })
+          }}
+        />
+        
+        <DynamicShortcutDialog
+          open={dialogStates.dynamicShortcut}
+          shortcut={currentShortcut}
+          onClose={() => {
+            closeDialog('dynamicShortcut')
+            setCurrentShortcut(null)
+          }}
+          onMinimize={() => {
+            setDialogStates(prev => ({ ...prev, dynamicShortcut: false }))
+            setAudioPopup({
+              show: true,
+              title: `🎵 ${currentShortcut?.name || 'Atalho Dinâmico'}`,
+              type: null
+            })
           }}
         />
 
@@ -973,6 +1000,14 @@ Esta versão representa um sistema de atualização completamente refeito e prof
       </div>
     </div>
     </ConfirmDialogProvider>
+  )
+}
+
+function App() {
+  return (
+    <EmergencyStateProvider>
+      <AppContent />
+    </EmergencyStateProvider>
   )
 }
 

@@ -36,7 +36,12 @@
       "Bash(DEBUG=electron-builder npm run pack)",
       "Bash(rg:*)",
       "Bash(mv:*)",
-      "Bash(timeout 10 npm run dev)"
+      "Bash(timeout 10 npm run dev)",
+      "Bash(timeout 15 npm run dev)",
+      "Bash(npm ci:*)",
+      "Bash(npx vite:*)",
+      "Bash(timeout 15s npm run dev)",
+      "Bash(.node_modules.binelectron .)"
     ],
     "deny": []
   }

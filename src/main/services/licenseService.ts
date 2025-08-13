@@ -5,6 +5,7 @@ import { app } from 'electron'
 import { createHash, createCipheriv, createDecipheriv, randomBytes } from 'crypto'
 import { join } from 'path'
 import { readFileSync, writeFileSync, existsSync, unlinkSync } from 'fs'
+import { loggingService } from './loggingService'
 
 // Documentação: Define a estrutura de dados para uma licença ativada.
 interface LicenseInfo {
@@ -241,7 +242,7 @@ export class LicenseService {
         return false
       }
 
-      console.log(`✅ Valid license found: ${licenseInfo.key} (${licenseInfo.type})`)
+      loggingService.info(`Valid license found: ${licenseInfo.key} (${licenseInfo.type})`, 'LICENSE_SERVICE')
       return true
     }
     

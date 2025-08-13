@@ -2,6 +2,7 @@ import { autoUpdater } from 'electron-updater'
 import { app, BrowserWindow, dialog } from 'electron'
 import { join } from 'path'
 import { existsSync, mkdirSync } from 'fs'
+import { loggingService } from './loggingService'
 
 interface UpdateInfo {
   version: string
@@ -233,6 +234,7 @@ export class UpdateService {
       }
 
       console.log('🔍 Manual update check initiated')
+      await loggingService.info('Manual update check initiated', 'UPDATE_SERVICE')
       
       // Reset previous state
       this.isUpdateAvailable = false
@@ -247,12 +249,17 @@ export class UpdateService {
         const isNewer = this.isVersionNewer(currentVersion, result.updateInfo.version)
         
         if (!isNewer) {
+          await loggingService.info(`Manual update check: No newer version available (current: ${currentVersion})`, 'UPDATE_SERVICE')
           return {
             success: true,
             updateAvailable: false,
             version: currentVersion
           }
         }
+        
+        await loggingService.info(`Manual update check: Update available (${result.updateInfo.version})`, 'UPDATE_SERVICE', { 
+          version: result.updateInfo.version 
+        })
         
         return {
           success: true,
@@ -263,6 +270,7 @@ export class UpdateService {
           releaseNotes: typeof result.updateInfo.releaseNotes === 'string' ? this.cleanReleaseNotes(result.updateInfo.releaseNotes) : undefined
         }
       } else {
+        await loggingService.info(`Manual update check: No updates available`, 'UPDATE_SERVICE')
         return {
           success: true,
           updateAvailable: false,
@@ -271,6 +279,7 @@ export class UpdateService {
       }
     } catch (error: any) {
       console.error('❌ Update check error:', error)
+      await loggingService.error('Manual update check failed', 'UPDATE_SERVICE', { error: error.message })
       return {
         success: false,
         error: this.formatErrorMessage(error)
@@ -353,12 +362,14 @@ export class UpdateService {
       // Wait a bit after app start before checking
       setTimeout(async () => {
         console.log('🔄 Auto-checking for updates...')
+        await loggingService.info('Starting automatic update check', 'UPDATE_SERVICE')
         try {
           const result = await this.checkForUpdates()
           
           // If update is available, show a dialog automatically
           if (result.success && result.updateAvailable) {
             console.log('✅ Auto-check found update, showing dialog')
+            await loggingService.info(`Update available: ${result.version}`, 'UPDATE_SERVICE', { version: result.version })
             this.sendToRenderer('auto-update-available', {
               version: result.version,
               releaseDate: result.releaseDate,
@@ -367,6 +378,7 @@ export class UpdateService {
             })
           } else {
             console.log('ℹ️ Auto-check: No updates available')
+            await loggingService.info('No updates available', 'UPDATE_SERVICE')
           }
         } catch (error) {
           console.error('❌ Auto update check failed:', error)

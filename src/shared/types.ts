@@ -40,15 +40,28 @@ export interface ExecutionLog {
   type: 'scheduled' | 'manual' | 'hymn'
 }
 
+export interface Shortcut {
+  id: string
+  name: string
+  description?: string
+  key_combination: string
+  song_id?: string
+  folder?: MusicFolder
+  display_order: number
+  is_active: boolean
+  created_at: string
+}
+
 // Music folder types
-export type MusicFolder = 'sinal' | 'oracao' | 'hinos' | 'entrada' | 'especiais'
+export type MusicFolder = 'sinal' | 'oracao' | 'hinos' | 'entrada' | 'especiais' | 'emergencia'
 
 export const MUSIC_FOLDERS: Record<MusicFolder, string> = {
   sinal: 'Sinal Principal',
   oracao: 'Oração',
   hinos: 'Hinos',
   entrada: 'Entrada',
-  especiais: 'Especiais'
+  especiais: 'Especiais',
+  emergencia: 'Emergência'
 }
 
 // Audio player types

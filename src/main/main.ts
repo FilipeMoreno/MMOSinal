@@ -11,6 +11,7 @@ import { UpdateService } from './services/updateService'
 import { LicenseService } from './services/licenseService'
 import { timeService } from './services/timeService'
 import { ErrorLogger, createError, ERROR_CODES } from '../shared/errorCodes'
+import { loggingService } from './services/loggingService'
 
 // --- MUDANÇA IMPORTANTE (Passo 1) ---
 // Declaramos a variável aqui, mas não a inicializamos ainda.
@@ -58,7 +59,7 @@ const getMusicFolderPath = (folder?: string): string => {
 
 // Função para criar todas as pastas padrão
 const createMusicFolders = (): void => {
-  const folders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais']
+  const folders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais', 'emergencia']
   folders.forEach(folder => getMusicFolderPath(folder))
 }
 
@@ -170,6 +171,7 @@ const createTray = (): void => {
   })
   
   ErrorLogger.success('System tray created successfully', null, 'main.createTray')
+  loggingService.info('System tray created successfully', 'SYSTEM_TRAY')
 }
 
 // Função para criar menu customizado
@@ -420,6 +422,14 @@ app.whenReady().then(async () => {
     }
   })
 
+  // Initialize logging service first
+  try {
+    await loggingService.initialize()
+    console.log('Logging service initialized successfully')
+  } catch (error) {
+    console.error('Failed to initialize logging service:', error)
+  }
+
   // Initialize database
   try {
     // --- MUDANÇA IMPORTANTE ---
@@ -651,7 +661,7 @@ ipcMain.handle('app-reset-program', async () => {
     
     // Remove music files
     const musicPath = getMusicFolderPath()
-    const folders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais']
+    const folders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais', 'emergencia']
     
     for (const folder of folders) {
       const folderPath = join(musicPath, folder)
@@ -694,8 +704,17 @@ ipcMain.handle('db-get-setting', (_, key: string) => {
   return database.getSetting(key)
 })
 
-ipcMain.handle('db-set-setting', (_, key: string, value: string) => {
+ipcMain.handle('db-set-setting', async (_, key: string, value: string) => {
+  const oldValue = database.getSetting(key)
   database.setSetting(key, value)
+  
+  // Log the setting change
+  await loggingService.logDatabaseOperation('update_setting', 'settings', true, { 
+    key, 
+    oldValue, 
+    newValue: value 
+  })
+  
   return true
 })
 
@@ -802,6 +821,56 @@ ipcMain.handle('db-create-hymn', (_, hymn: any) => {
   return database.createHymn(hymn)
 })
 
+// Shortcuts
+ipcMain.handle('db-get-all-shortcuts', () => {
+  return database.getAllShortcuts()
+})
+
+ipcMain.handle('db-get-active-shortcuts', () => {
+  return database.getActiveShortcuts()
+})
+
+ipcMain.handle('db-get-shortcut-by-id', (_, id: string) => {
+  return database.getShortcutById(id)
+})
+
+ipcMain.handle('db-get-shortcut-by-key', (_, keyCombination: string) => {
+  return database.getShortcutByKeyCombination(keyCombination)
+})
+
+ipcMain.handle('db-create-shortcut', async (_, shortcut: any) => {
+  const result = database.createShortcut(shortcut)
+  await loggingService.logDatabaseOperation('create', 'shortcuts', true, { 
+    shortcutId: result.id, 
+    name: shortcut.name, 
+    keyCombination: shortcut.key_combination 
+  })
+  return result
+})
+
+ipcMain.handle('db-update-shortcut', async (_, id: string, updates: any) => {
+  const result = database.updateShortcut(id, updates)
+  await loggingService.logDatabaseOperation('update', 'shortcuts', true, { 
+    shortcutId: id, 
+    updates: Object.keys(updates) 
+  })
+  return result
+})
+
+ipcMain.handle('db-delete-shortcut', async (_, id: string) => {
+  const result = database.deleteShortcut(id)
+  await loggingService.logDatabaseOperation('delete', 'shortcuts', true, { shortcutId: id })
+  return result
+})
+
+ipcMain.handle('db-reorder-shortcuts', async (_, shortcutOrders: { id: string, display_order: number }[]) => {
+  const result = database.reorderShortcuts(shortcutOrders)
+  await loggingService.logDatabaseOperation('reorder', 'shortcuts', true, { 
+    shortcutsCount: shortcutOrders.length 
+  })
+  return result
+})
+
 // Execution log
 ipcMain.handle('db-log-execution', (_, log: any) => {
   return database.logExecution(log)
@@ -816,11 +885,11 @@ ipcMain.handle('fs-get-music-folder-path', (_, folder?: string) => {
   return getMusicFolderPath(folder)
 })
 
-ipcMain.handle('fs-list-files-in-folder', (_, folder: string) => {
+ipcMain.handle('fs-list-files-in-folder', async (_, folder: string) => {
   const folderPath = getMusicFolderPath(folder)
   try {
     const files = readdirSync(folderPath)
-    return files.filter(file => {
+    const audioFiles = files.filter(file => {
       const filePath = join(folderPath, file)
       const stat = statSync(filePath)
       return stat.isFile() && /\.(mp3|wav|m4a|ogg|flac)$/i.test(file)
@@ -834,6 +903,9 @@ ipcMain.handle('fs-list-files-in-folder', (_, folder: string) => {
         modified: stat.mtime
       }
     })
+    
+    await loggingService.logFileOperation('list', folderPath, true, { filesCount: audioFiles.length, folder })
+    return audioFiles
   } catch (error) {
     console.error('Error listing files:', error)
     return []
@@ -948,8 +1020,8 @@ ipcMain.handle('fs-get-all-music-folders', () => {
     const folders: Record<string, string> = {}
     
     // Add default folders first
-    const defaultFolders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais']
-    const defaultLabels = ['Sinal Principal', 'Oração', 'Hinos', 'Entrada', 'Especiais']
+    const defaultFolders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais', 'emergencia']
+    const defaultLabels = ['Sinal Principal', 'Oração', 'Hinos', 'Entrada', 'Especiais', 'Emergência']
     
     defaultFolders.forEach((folder, index) => {
       folders[folder] = defaultLabels[index]
@@ -1012,7 +1084,7 @@ ipcMain.handle('fs-create-music-folder', (_, folderName: string, displayName?: s
 ipcMain.handle('fs-delete-music-folder', (_, folderName: string) => {
   try {
     // Don't allow deletion of default folders
-    const defaultFolders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais']
+    const defaultFolders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais', 'emergencia']
     if (defaultFolders.includes(folderName)) {
       return { success: false, error: 'Não é possível excluir pastas padrão' }
     }
@@ -1178,11 +1250,25 @@ ipcMain.handle('scheduler-force-reload-schedules', async () => {
 
 // Backup operations
 ipcMain.handle('backup-create', async () => {
-  return await backupService.createBackup()
+  await loggingService.info('Manual backup initiated', 'BACKUP_SERVICE')
+  const result = await backupService.createBackup()
+  if (result.success) {
+    await loggingService.info('Manual backup created successfully', 'BACKUP_SERVICE', { filePath: result.filePath })
+  } else {
+    await loggingService.error('Manual backup failed', 'BACKUP_SERVICE', { error: result.error })
+  }
+  return result
 })
 
 ipcMain.handle('backup-create-auto', async () => {
-  return await backupService.createAutoBackup()
+  await loggingService.info('Auto backup initiated', 'BACKUP_SERVICE')
+  const result = await backupService.createAutoBackup()
+  if (result.success) {
+    await loggingService.info('Auto backup created successfully', 'BACKUP_SERVICE', { filePath: result.filePath })
+  } else {
+    await loggingService.error('Auto backup failed', 'BACKUP_SERVICE', { error: result.error })
+  }
+  return result
 })
 
 ipcMain.handle('backup-select-file', async () => {
@@ -1190,14 +1276,29 @@ ipcMain.handle('backup-select-file', async () => {
 })
 
 ipcMain.handle('backup-restore', async () => {
-  return await backupService.restoreBackup()
+  await loggingService.info('Backup restore initiated', 'BACKUP_SERVICE')
+  const result = await backupService.restoreBackup()
+  if (result.success) {
+    await loggingService.info('Backup restored successfully', 'BACKUP_SERVICE')
+  } else {
+    await loggingService.error('Backup restore failed', 'BACKUP_SERVICE', { error: result.error })
+  }
+  return result
 })
 
 ipcMain.handle('backup-restore-from-file', async (_, filePath: string) => {
-  return await backupService.restoreFromFile(filePath)
+  await loggingService.info('Backup restore from file initiated', 'BACKUP_SERVICE', { filePath })
+  const result = await backupService.restoreFromFile(filePath)
+  if (result.success) {
+    await loggingService.info('Backup restored from file successfully', 'BACKUP_SERVICE', { filePath })
+  } else {
+    await loggingService.error('Backup restore from file failed', 'BACKUP_SERVICE', { error: result.error, filePath })
+  }
+  return result
 })
 
 ipcMain.handle('backup-restore-with-restart', async (_, filePath?: string) => {
+  await loggingService.info('Backup restore with restart initiated', 'BACKUP_SERVICE', { filePath })
   return await backupService.restoreBackupWithRestart(filePath)
 })
 
@@ -1335,4 +1436,34 @@ ipcMain.handle('time-force-sync', async () => {
 
 ipcMain.handle('time-get-difference', () => {
   return timeService.getTimeDifference()
+})
+
+// Logging operations
+ipcMain.handle('logging-get-log-files', async () => {
+  return await loggingService.getLogFiles()
+})
+
+ipcMain.handle('logging-read-log-file', async (_, filename?: string) => {
+  return await loggingService.readLogFile(filename)
+})
+
+ipcMain.handle('logging-get-recent-logs', async (_, lines?: number) => {
+  return await loggingService.getRecentLogs(lines)
+})
+
+ipcMain.handle('logging-clear-all-logs', async () => {
+  return await loggingService.clearAllLogs()
+})
+
+ipcMain.handle('logging-export-logs', async (_, outputPath: string) => {
+  return await loggingService.exportLogs(outputPath)
+})
+
+ipcMain.handle('logging-get-config', () => {
+  return loggingService.getConfig()
+})
+
+ipcMain.handle('logging-update-config', (_, config: any) => {
+  loggingService.updateConfig(config)
+  return { success: true }
 })

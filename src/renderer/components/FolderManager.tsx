@@ -85,7 +85,8 @@ export function FolderManager({
       oracao: <Church className="h-6 w-6 text-purple-600" />,
       hinos: <Music className="h-6 w-6 text-green-600" />,
       entrada: <UserCheck className="h-6 w-6 text-orange-600" />,
-      especiais: <Star className="h-6 w-6 text-yellow-600" />
+      especiais: <Star className="h-6 w-6 text-yellow-600" />,
+      emergencia: <AlertTriangle className="h-6 w-6 text-red-600" />
     }
     return iconMap[folderName] || <Folder className="h-6 w-6 text-blue-600" />
   }

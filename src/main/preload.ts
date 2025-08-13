@@ -44,6 +44,16 @@ const electronAPI = {
     getAllHymns: () => ipcRenderer.invoke('db-get-all-hymns'),
     createHymn: (hymn: any) => ipcRenderer.invoke('db-create-hymn', hymn),
     
+    // Shortcuts
+    getAllShortcuts: () => ipcRenderer.invoke('db-get-all-shortcuts'),
+    getActiveShortcuts: () => ipcRenderer.invoke('db-get-active-shortcuts'),
+    getShortcutById: (id: string) => ipcRenderer.invoke('db-get-shortcut-by-id', id),
+    getShortcutByKeyCombination: (keyCombination: string) => ipcRenderer.invoke('db-get-shortcut-by-key', keyCombination),
+    createShortcut: (shortcut: any) => ipcRenderer.invoke('db-create-shortcut', shortcut),
+    updateShortcut: (id: string, updates: any) => ipcRenderer.invoke('db-update-shortcut', id, updates),
+    deleteShortcut: (id: string) => ipcRenderer.invoke('db-delete-shortcut', id),
+    reorderShortcuts: (shortcutOrders: { id: string, display_order: number }[]) => ipcRenderer.invoke('db-reorder-shortcuts', shortcutOrders),
+    
     // Execution log
     logExecution: (log: any) => ipcRenderer.invoke('db-log-execution', log),
     getRecentExecutions: (limit?: number) => ipcRenderer.invoke('db-get-recent-executions', limit)
@@ -259,6 +269,17 @@ const electronAPI = {
       ipcRenderer.on('schedule-ended', handler)
       return () => ipcRenderer.removeListener('schedule-ended', handler)
     }
+  },
+
+  // Logging operations
+  logging: {
+    getLogFiles: () => ipcRenderer.invoke('logging-get-log-files'),
+    readLogFile: (filename?: string) => ipcRenderer.invoke('logging-read-log-file', filename),
+    getRecentLogs: (lines?: number) => ipcRenderer.invoke('logging-get-recent-logs', lines),
+    clearAllLogs: () => ipcRenderer.invoke('logging-clear-all-logs'),
+    exportLogs: (outputPath: string) => ipcRenderer.invoke('logging-export-logs', outputPath),
+    getConfig: () => ipcRenderer.invoke('logging-get-config'),
+    updateConfig: (config: any) => ipcRenderer.invoke('logging-update-config', config)
   }
 }
 
