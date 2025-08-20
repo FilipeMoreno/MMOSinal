@@ -1,5 +1,5 @@
 import React from 'react'
-import { Key, Shield, CheckCircle, AlertCircle, Clock, User, Building, Calendar, Download } from 'lucide-react'
+import { Key, Shield, CheckCircle, AlertCircle, Clock, User, Building, Calendar, Download, Info } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
@@ -9,9 +9,10 @@ import { useToast } from '../hooks/useToast'
 
 interface LicenseManagerProps {
   onLicenseChanged?: () => void
+  onViewDetails?: () => void
 }
 
-export function LicenseManager({ onLicenseChanged }: LicenseManagerProps) {
+export function LicenseManager({ onLicenseChanged, onViewDetails }: LicenseManagerProps) {
   const { toast } = useToast()
   const [licenseStatus, setLicenseStatus] = React.useState<any>(null)
   const [licenseInfo, setLicenseInfo] = React.useState<any>(null)
@@ -201,14 +202,66 @@ export function LicenseManager({ onLicenseChanged }: LicenseManagerProps) {
 
           {/* Trial Info */}
           {!licenseStatus?.licensed && trialInfo && (
-            <div className="p-4 bg-orange-50 rounded-lg border border-orange-200">
+            <div className={`p-4 rounded-lg border ${
+              trialInfo.isExpired 
+                ? trialInfo.isInGracePeriod 
+                  ? 'bg-red-50 border-red-200' 
+                  : 'bg-gray-50 border-gray-200'
+                : trialInfo.remainingDays <= 3 
+                  ? 'bg-yellow-50 border-yellow-200'
+                  : 'bg-orange-50 border-orange-200'
+            }`}>
               <div className="flex items-center gap-2 mb-2">
-                <Clock className="h-4 w-4 text-orange-600" />
-                <span className="font-medium text-orange-800">Período de Demonstração</span>
+                <Clock className={`h-4 w-4 ${
+                  trialInfo.isExpired 
+                    ? trialInfo.isInGracePeriod 
+                      ? 'text-red-600' 
+                      : 'text-gray-600'
+                    : trialInfo.remainingDays <= 3 
+                      ? 'text-yellow-600'
+                      : 'text-orange-600'
+                }`} />
+                <span className={`font-medium ${
+                  trialInfo.isExpired 
+                    ? trialInfo.isInGracePeriod 
+                      ? 'text-red-800' 
+                      : 'text-gray-800'
+                    : trialInfo.remainingDays <= 3 
+                      ? 'text-yellow-800'
+                      : 'text-orange-800'
+                }`}>
+                  {trialInfo.isExpired 
+                    ? trialInfo.isInGracePeriod 
+                      ? 'Período de Graça'
+                      : 'Trial Expirado' 
+                    : 'Período de Demonstração'
+                  }
+                </span>
               </div>
-              <div className="text-sm text-orange-700">
-                <p>Dias restantes: <span className="font-medium">{Math.max(0, trialInfo.maxDays - trialInfo.daysUsed)}</span></p>
-                <p>Funcionalidades disponíveis até {formatDate(trialInfo.expirationDate)}</p>
+              <div className={`text-sm ${
+                trialInfo.isExpired 
+                  ? trialInfo.isInGracePeriod 
+                    ? 'text-red-700' 
+                    : 'text-gray-700'
+                  : trialInfo.remainingDays <= 3 
+                    ? 'text-yellow-700'
+                    : 'text-orange-700'
+              }`}>
+                {trialInfo.isExpired ? (
+                  trialInfo.isInGracePeriod ? (
+                    <p>Graça restante: <span className="font-medium">{trialInfo.gracePeriodDays - (trialInfo.daysUsed - trialInfo.maxDays)} dias</span></p>
+                  ) : (
+                    <p className="font-medium">Trial expirado. Ative uma licença para continuar usando o sistema.</p>
+                  )
+                ) : (
+                  <>
+                    <p>Dias restantes: <span className="font-medium">{trialInfo.remainingDays}</span> de {trialInfo.maxDays}</p>
+                    <p>Iniciado em: {formatDate(new Date(trialInfo.startDate).toISOString())}</p>
+                    {trialInfo.remainingDays <= 3 && (
+                      <p className="font-medium mt-1">⚠️ Trial expirando em breve! Ative sua licença.</p>
+                    )}
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -217,14 +270,27 @@ export function LicenseManager({ onLicenseChanged }: LicenseManagerProps) {
           {licenseStatus?.licensed && licenseInfo?.licenseInfo && (
             <div className="space-y-3">
               <hr className="border-border" />
+              
+              {/* Online/Offline Status */}
+              <div className="flex items-center justify-between">
+                <Badge variant={licenseInfo.licenseInfo.isOnlineActivated ? 'default' : 'secondary'}>
+                  {licenseInfo.licenseInfo.isOnlineActivated ? '🌐 Online' : '📱 Offline'}
+                </Badge>
+                {licenseInfo.licenseInfo.lastVerification && (
+                  <span className="text-xs text-muted-foreground">
+                    Última verificação: {formatDate(licenseInfo.licenseInfo.lastVerification)}
+                  </span>
+                )}
+              </div>
+              
               <div className="grid grid-cols-2 gap-4 text-sm">
                 <div className="flex items-center gap-2">
                   <User className="h-4 w-4 text-muted-foreground" />
-                  <span>Nome: {licenseInfo.licenseInfo.customerName}</span>
+                  <span>Nome: {licenseInfo.licenseInfo.customerInfo?.name || 'N/A'}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <Building className="h-4 w-4 text-muted-foreground" />
-                  <span>Empresa: {licenseInfo.licenseInfo.customerCompany || 'N/A'}</span>
+                  <span>Empresa: {licenseInfo.licenseInfo.customerInfo?.company || 'N/A'}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <Calendar className="h-4 w-4 text-muted-foreground" />
@@ -232,7 +298,35 @@ export function LicenseManager({ onLicenseChanged }: LicenseManagerProps) {
                 </div>
                 <div className="flex items-center gap-2">
                   <Key className="h-4 w-4 text-muted-foreground" />
-                  <span>Tipo: {licenseInfo.licenseInfo.licenseType}</span>
+                  <span>Tipo: {licenseInfo.licenseInfo.type}</span>
+                </div>
+              </div>
+              
+              {/* Expiry Info */}
+              {licenseInfo.licenseInfo.expiryDate && (
+                <div className="flex items-center gap-2 text-sm">
+                  <AlertCircle className="h-4 w-4 text-muted-foreground" />
+                  <span>Expira em: {formatDate(licenseInfo.licenseInfo.expiryDate)}</span>
+                </div>
+              )}
+              
+              {/* Activations Info */}
+              {licenseInfo.licenseInfo.maxActivations && (
+                <div className="flex items-center gap-2 text-sm">
+                  <Shield className="h-4 w-4 text-muted-foreground" />
+                  <span>Ativações: {licenseInfo.licenseInfo.currentActivations || 1} / {licenseInfo.licenseInfo.maxActivations}</span>
+                </div>
+              )}
+              
+              {/* Features */}
+              <div className="space-y-2">
+                <span className="text-sm font-medium">Funcionalidades:</span>
+                <div className="flex flex-wrap gap-1">
+                  {licenseInfo.licenseInfo.features?.map((feature: string) => (
+                    <Badge key={feature} variant="outline" className="text-xs">
+                      {feature.replace('_', ' ')}
+                    </Badge>
+                  )) || []}
                 </div>
               </div>
             </div>
@@ -241,8 +335,8 @@ export function LicenseManager({ onLicenseChanged }: LicenseManagerProps) {
       </Card>
 
       {/* License Activation Card */}
-      {!licenseStatus?.licensed && (
-        <Card>
+      {(!licenseStatus?.licensed || (trialInfo?.isExpired && !trialInfo?.isInGracePeriod)) && (
+        <Card className={trialInfo?.isExpired && !trialInfo?.isInGracePeriod ? 'border-red-200' : 'border-border'}>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Key className="h-5 w-5" />
@@ -311,6 +405,17 @@ export function LicenseManager({ onLicenseChanged }: LicenseManagerProps) {
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex gap-3">
+              {onViewDetails && (
+                <Button 
+                  variant="outline"
+                  onClick={onViewDetails}
+                  className="flex items-center gap-2"
+                >
+                  <Info className="h-4 w-4" />
+                  Ver Detalhes
+                </Button>
+              )}
+              
               <Button 
                 variant="outline"
                 onClick={generateReport}

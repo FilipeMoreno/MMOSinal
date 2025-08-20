@@ -65,6 +65,13 @@ function SettingsPage({ onThemeChange, currentTheme, onNavigateBack, onShortcuts
     }
   }
 
+  const handleViewLicenseDetails = () => {
+    // Navigate to license details page
+    if (window.electronAPI?.navigation) {
+      window.electronAPI.navigation.navigate?.('license-details')
+    }
+  }
+
   return (
     <div className="min-h-screen bg-background">
       <div className="container mx-auto p-6">
@@ -234,9 +241,14 @@ function SettingsPage({ onThemeChange, currentTheme, onNavigateBack, onShortcuts
                     </Button>
                     
                     {licenseInfo?.licenseInfo && (
-                      <Button onClick={handleDeactivateLicense} variant="outline" size="sm">
-                        Desativar Licença
-                      </Button>
+                      <>
+                        <Button onClick={handleViewLicenseDetails} variant="outline" size="sm">
+                          Ver Detalhes
+                        </Button>
+                        <Button onClick={handleDeactivateLicense} variant="outline" size="sm">
+                          Desativar Licença
+                        </Button>
+                      </>
                     )}
                   </div>
                 </div>

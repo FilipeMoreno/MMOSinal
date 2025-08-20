@@ -9,9 +9,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs'
 import { useConfirmDialog } from '../hooks/useConfirmDialog'
 import { useToast } from '../hooks/useToast'
 import { useSyncedTime } from '../hooks/useSyncedTime'
+import { useLicenseFeatures } from '../hooks/useLicenseFeatures'
 import { BackupManager } from './BackupManager'
 import { ShortcutsConfig } from './ShortcutsConfig'
 import { LicenseManager } from './LicenseManager'
+import { LicenseFeatureGuard, LimitIndicator } from './LicenseFeatureGuard'
 
 interface SettingsManagerProps {
   onThemeChange?: () => void
@@ -23,6 +25,7 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light', onShort
   const { toast } = useToast()
   const { confirm } = useConfirmDialog()
   const { syncStatus, timeDifference, forceSync } = useSyncedTime()
+  const { restrictions, isLicensed, canCreateBackup } = useLicenseFeatures()
   const [settings, setSettings] = React.useState({
     volume: 80,
     autoStart: true,
@@ -104,15 +107,33 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light', onShort
       
       // Obter estatísticas de música
       let musicStats = { totalSongs: 0, totalFolders: 0, totalSize: 0 }
-      if (window.electronAPI?.fs?.getAllMusicFolders && window.electronAPI?.database?.getAllSongs) {
+      if (window.electronAPI?.fs?.getAllMusicFolders && window.electronAPI?.database?.getSongsByFolder) {
         try {
           const folders = await window.electronAPI.fs.getAllMusicFolders()
-          const songs = await window.electronAPI.database.getAllSongs()
+          let totalSongs = 0
+          let totalSize = 0
+          
+          // Para cada pasta, buscar as músicas e contar
+          for (const [folderName, folderInfo] of Object.entries(folders as Record<string, any>)) {
+            try {
+              const songs = await window.electronAPI.database.getSongsByFolder(folderName)
+              totalSongs += songs.length
+              
+              // Calcular tamanho usando duration como proxy (em segundos)
+              // Se não tiver informação de size, usar duration * estimativa
+              totalSize += songs.reduce((sum: number, song: any) => {
+                // Se tem size, usa size, senão estima baseado na duration
+                return sum + (song.size || (song.duration ? song.duration * 128 : 0)) // 128KB por segundo estimativa
+              }, 0)
+            } catch (error) {
+              console.error(`Error loading songs for folder ${folderName}:`, error)
+            }
+          }
           
           musicStats = {
-            totalSongs: songs.length,
+            totalSongs,
             totalFolders: Object.keys(folders).length,
-            totalSize: songs.reduce((sum: number, song: any) => sum + (song.size || 0), 0)
+            totalSize
           }
         } catch (error) {
           console.error('Error loading music stats:', error)

@@ -14,6 +14,9 @@ const electronAPI = {
     restart: () => ipcRenderer.invoke('app-restart')
   },
 
+  // Window operations
+  setWindowTitle: (title: string) => ipcRenderer.invoke('window-set-title', title),
+
   settings: {
     isFirstRun: () => ipcRenderer.invoke('settings-is-first-run'),
     setFirstRunDone: () => ipcRenderer.invoke('settings-set-first-run-done'),
@@ -130,6 +133,11 @@ const electronAPI = {
     generateReport: () => ipcRenderer.invoke('license-generate-report')
   },
 
+  // Enhanced license operations
+  licenseCheckFeatureAccess: (feature: string) => ipcRenderer.invoke('license-check-feature-access', feature),
+  licenseGetRestrictions: () => ipcRenderer.invoke('license-get-restrictions'),
+  licenseIsAdvancedFeaturesAvailable: () => ipcRenderer.invoke('license-is-advanced-features-available'),
+
   // Time operations
   time: {
     getCurrentTime: () => ipcRenderer.invoke('time-get-current'),
@@ -208,20 +216,24 @@ const electronAPI = {
   // Audio event listeners for renderer-side audio handling
   audioEvents: {
     onPlay: (callback: (data: any) => void) => {
-      ipcRenderer.on('audio-play', (_, data) => callback(data))
-      return () => ipcRenderer.removeListener('audio-play', callback)
+      const handler = (_: any, data: any) => callback(data)
+      ipcRenderer.on('audio-play', handler)
+      return () => ipcRenderer.removeListener('audio-play', handler)
     },
     onPause: (callback: () => void) => {
-      ipcRenderer.on('audio-pause', () => callback())
-      return () => ipcRenderer.removeListener('audio-pause', callback)
+      const handler = () => callback()
+      ipcRenderer.on('audio-pause', handler)
+      return () => ipcRenderer.removeListener('audio-pause', handler)
     },
     onResume: (callback: () => void) => {
-      ipcRenderer.on('audio-resume', () => callback())
-      return () => ipcRenderer.removeListener('audio-resume', callback)
+      const handler = () => callback()
+      ipcRenderer.on('audio-resume', handler)
+      return () => ipcRenderer.removeListener('audio-resume', handler)
     },
     onStop: (callback: () => void) => {
-      ipcRenderer.on('audio-stop', () => callback())
-      return () => ipcRenderer.removeListener('audio-stop', callback)
+      const handler = () => callback()
+      ipcRenderer.on('audio-stop', handler)
+      return () => ipcRenderer.removeListener('audio-stop', handler)
     },
     onVolume: (callback: (volume: number) => void) => {
       const handler = (_: any, volume: number) => callback(volume)
@@ -234,17 +246,20 @@ const electronAPI = {
       return () => ipcRenderer.removeListener('audio-seek', handler)
     },
     onPreload: (callback: (data: any) => void) => {
-      ipcRenderer.on('audio-preload', (_, data) => callback(data))
-      return () => ipcRenderer.removeListener('audio-preload', callback)
+      const handler = (_: any, data: any) => callback(data)
+      ipcRenderer.on('audio-preload', handler)
+      return () => ipcRenderer.removeListener('audio-preload', handler)
     },
     onCleanup: (callback: () => void) => {
-      ipcRenderer.on('audio-cleanup', () => callback())
-      return () => ipcRenderer.removeListener('audio-cleanup', callback)
+      const handler = () => callback()
+      ipcRenderer.on('audio-cleanup', handler)
+      return () => ipcRenderer.removeListener('audio-cleanup', handler)
     }
   },
 
   // Navigation event listener
   navigation: {
+    navigate: (destination: string) => ipcRenderer.invoke('navigation-navigate', destination),
     onNavigate: (callback: (tabId: string) => void) => {
       const handler = (_: any, tabId: string) => callback(tabId)
       ipcRenderer.on('navigate-to-tab', handler)

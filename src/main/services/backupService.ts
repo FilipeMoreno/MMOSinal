@@ -537,9 +537,13 @@ export class BackupService {
         
         // Coletar informações sobre o backup
         for (const relativePath in musicFiles.files) {
-          const pathParts = relativePath.split('/')
-          if (pathParts.length > 1) {
-            foldersInBackup.add(pathParts[0])
+          // O relativePath já vem da pasta 'music', então precisamos remover 'music/' do início
+          const cleanPath = relativePath.replace(/^music[\/\\]/, '')
+          if (cleanPath) {  // Só processa se não está vazio após limpeza
+            const pathParts = cleanPath.split(/[\/\\]/)
+            if (pathParts.length > 1) {
+              foldersInBackup.add(pathParts[0])
+            }
           }
           
           if (!musicFiles.files[relativePath].dir) {
@@ -562,15 +566,25 @@ export class BackupService {
           const { path: relativePath, file: fileObj } = allFiles[i]
           
           const content = await fileObj.async('nodebuffer')
-          const fullPath = join(musicPath, relativePath)
-          const dirPath = require('path').dirname(fullPath)
-
-          if (!existsSync(dirPath)) {
-            mkdirSync(dirPath, { recursive: true })
-          }
+          // O relativePath já vem da pasta 'music', então precisamos remover 'music/' do início
+          const cleanPath = relativePath.replace(/^music[\/\\]/, '')
           
-          writeFileSync(fullPath, content)
-          restoredFiles++
+          if (cleanPath) {  // Só processa se não está vazio após limpeza
+            const fullPath = join(musicPath, cleanPath)
+            const dirPath = require('path').dirname(fullPath)
+
+            if (!existsSync(dirPath)) {
+              mkdirSync(dirPath, { recursive: true })
+            }
+            
+            writeFileSync(fullPath, content)
+            restoredFiles++
+            
+            // Debug log para primeiras restaurações
+            if (restoredFiles <= 3) {
+              console.log(`📂 Progress restored file: ${relativePath} -> ${fullPath}`)
+            }
+          }
           
           // Emitir progresso a cada 5 arquivos ou nos últimos arquivos
           if (i % 5 === 0 || i === allFiles.length - 1) {
@@ -720,9 +734,13 @@ export class BackupService {
         
         // Primeiro, coletar todas as pastas no backup
         for (const relativePath in musicFiles.files) {
-          const pathParts = relativePath.split('/')
-          if (pathParts.length > 1) {
-            foldersInBackup.add(pathParts[0])
+          // O relativePath já vem da pasta 'music', então precisamos remover 'music/' do início
+          const cleanPath = relativePath.replace(/^music[\/\\]/, '')
+          if (cleanPath) {  // Só processa se não está vazio após limpeza
+            const pathParts = cleanPath.split(/[\/\\]/)
+            if (pathParts.length > 1) {
+              foldersInBackup.add(pathParts[0])
+            }
           }
         }
         
@@ -735,19 +753,30 @@ export class BackupService {
           if (!fileObj.dir) {
             // É um arquivo
             const content = await fileObj.async('nodebuffer')
-            const fullPath = join(musicPath, relativePath)
-            const dirPath = require('path').dirname(fullPath)
+            
+            // O relativePath já vem da pasta 'music', então precisamos remover 'music/' do início
+            const cleanPath = relativePath.replace(/^music[\/\\]/, '')
+            
+            if (cleanPath) {  // Só processa se não está vazio após limpeza
+              const fullPath = join(musicPath, cleanPath)
+              const dirPath = require('path').dirname(fullPath)
 
-            // Criar diretório se não existir
-            if (!existsSync(dirPath)) {
-              mkdirSync(dirPath, { recursive: true })
-            }
-            
-            writeFileSync(fullPath, content)
-            restoredFiles++
-            
-            if (restoredFiles % 10 === 0) {
-              console.log(`📁 Restored ${restoredFiles} files...`)
+              // Criar diretório se não existir
+              if (!existsSync(dirPath)) {
+                mkdirSync(dirPath, { recursive: true })
+              }
+              
+              writeFileSync(fullPath, content)
+              restoredFiles++
+              
+              if (restoredFiles % 10 === 0) {
+                console.log(`📁 Restored ${restoredFiles} files...`)
+              }
+              
+              // Debug log para primeiras restaurações
+              if (restoredFiles <= 3) {
+                console.log(`📂 Restored file: ${relativePath} -> ${fullPath}`)
+              }
             }
           }
         }

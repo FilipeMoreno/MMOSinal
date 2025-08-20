@@ -227,6 +227,22 @@ export class DatabaseManager {
     this.setSetting(`song_position_${id}`, position.toString())
   }
 
+  // Novo sistema: música atual e posição por pasta
+  setFolderCurrentSong(folder: string, songId: string, position: number = 0): void {
+    this.setSetting(`folder_${folder}_current_song`, songId)
+    this.setSetting(`folder_${folder}_position`, position.toString())
+  }
+
+  getFolderCurrentSong(folder: string): { songId: string | null; position: number } {
+    const songId = this.getSetting(`folder_${folder}_current_song`)
+    const position = parseInt(this.getSetting(`folder_${folder}_position`) || '0')
+    return { songId, position }
+  }
+
+  updateFolderPosition(folder: string, position: number): void {
+    this.setSetting(`folder_${folder}_position`, position.toString())
+  }
+
   deleteSong(id: string): void {
     const stmt = this.db.prepare('DELETE FROM songs WHERE id = ?')
     stmt.run(id)
@@ -401,10 +417,26 @@ export class DatabaseManager {
         DELETE FROM settings;
       `)
       
-      // Reset auto-increment counters
-      this.db.exec(`
-        DELETE FROM sqlite_sequence WHERE name IN ('songs', 'schedules', 'hymns', 'execution_log');
-      `)
+      // Reset auto-increment counters - only if sqlite_sequence table exists
+      try {
+        // Check if sqlite_sequence table exists
+        const sequenceTableExists = this.db.prepare(`
+          SELECT name FROM sqlite_master 
+          WHERE type='table' AND name='sqlite_sequence'
+        `).get()
+        
+        if (sequenceTableExists) {
+          this.db.exec(`
+            DELETE FROM sqlite_sequence WHERE name IN ('songs', 'schedules', 'hymns', 'execution_log');
+          `)
+          console.log('Auto-increment counters reset')
+        } else {
+          console.log('No auto-increment counters to reset (sqlite_sequence table does not exist)')
+        }
+      } catch (sequenceError) {
+        // Non-critical error - just log it
+        console.warn('Could not reset auto-increment counters:', sequenceError)
+      }
       
       ErrorLogger.success('All database data has been reset', null, 'DatabaseManager.resetAllData')
     } catch (error: any) {

@@ -120,16 +120,36 @@ export class AudioService {
         executionType 
       })
       
-      if (this.state.isPlaying || (this.state.isPaused && this.currentSong?.id !== song.id)) {
-        this.stop(false)
+      // Salva posição apenas se for agendamento sendo interrompido por outro agendamento
+      if (this.state.isPlaying || this.state.isPaused) {
+        // Só salva posição se o atual é agendamento E o novo também é agendamento
+        if (this.currentSong && this.state.position > 0 && 
+            this.state.executionType === 'scheduled' && executionType === 'scheduled') {
+          database.updateSongPosition(this.currentSong.id, Math.floor(this.state.position))
+          database.updateFolderPosition(this.currentSong.folder, Math.floor(this.state.position))
+          database.setFolderCurrentSong(this.currentSong.folder, this.currentSong.id, Math.floor(this.state.position))
+          console.log(`Position saved for scheduled folder ${this.currentSong.folder}: ${this.currentSong.title} at ${Math.floor(this.state.position)}s`)
+        }
+        
+        this.stop(true) // sempre reseta posição local
       }
 
       const filePath = this.getMusicPath(song.folder, song.filename)
       let startPosition = 0
       
       if (executionType === 'scheduled') {
-        startPosition = parseInt(database.getSetting(`song_position_${song.id}`) || '0')
-        console.log(`Scheduled playback starting at saved position: ${startPosition}s`)
+        // Para agendamentos, usa posição salva da pasta
+        const folderData = database.getFolderCurrentSong(song.folder)
+        
+        // Se a música da pasta é a mesma que vai tocar, usa a posição salva
+        if (folderData.songId === song.id) {
+          startPosition = folderData.position
+          console.log(`Scheduled playback continuing from folder position: ${startPosition}s (${song.title} in ${song.folder})`)
+        } else {
+          // Se é uma música diferente da pasta, começa do início
+          startPosition = 0
+          console.log(`Scheduled playback starting new song from beginning: ${song.title} in ${song.folder}`)
+        }
       } else {
         if (this.state.isPaused && this.currentSong?.id === song.id) {
           startPosition = this.state.position
@@ -158,9 +178,16 @@ export class AudioService {
       this.currentSong = song
       this.state = { ...this.state, currentSong: song, isPlaying: true, isPaused: false, position: startPosition, duration: song.duration || 0, executionType }
 
+      // Sistema antigo
       database.setSetting('current_song_id', song.id)
       database.setSetting('audio_was_playing', 'true')
       database.setSetting('execution_type', executionType)
+      
+      // Sistema novo: define esta música como atual da pasta (só para agendamentos)
+      if (executionType === 'scheduled') {
+        database.setFolderCurrentSong(song.folder, song.id, startPosition)
+      }
+      
       database.logExecution({ song_played: song.title, type: executionType, schedule_id: executionType === 'scheduled' ? database.getSetting('last_schedule_id') : undefined })
       this.startPositionUpdater()
 
@@ -190,8 +217,18 @@ export class AudioService {
       }
 
       if (executionType === 'scheduled') {
+        // Salva posição apenas se for agendamento sendo interrompido por outro agendamento
         if (this.state.isPlaying || this.state.isPaused) {
-          this.stop(false)
+          // Só salva posição se o atual é agendamento E o novo também é agendamento
+          if (this.currentSong && this.state.position > 0 && 
+              this.state.executionType === 'scheduled' && executionType === 'scheduled') {
+            database.updateSongPosition(this.currentSong.id, Math.floor(this.state.position))
+            database.updateFolderPosition(this.currentSong.folder, Math.floor(this.state.position))
+            database.setFolderCurrentSong(this.currentSong.folder, this.currentSong.id, Math.floor(this.state.position))
+            console.log(`Position saved for scheduled folder ${this.currentSong.folder}: ${this.currentSong.title} at ${Math.floor(this.state.position)}s`)
+          }
+          
+          this.stop(true) // sempre reseta posição local
         }
       } else {
         if (this.state.isPaused && this.currentSong?.folder === folder) {
@@ -202,12 +239,37 @@ export class AudioService {
         }
       }
 
-      const currentSongId = database.getSetting(`current_song_${folder}`)
-      let currentSongIndex = currentSongId ? songs.findIndex(s => s.id === currentSongId) : -1
-      if (currentSongIndex === -1) currentSongIndex = 0
-
-      const songToPlay = songs[currentSongIndex]
-      database.setSetting(`current_song_${folder}`, songToPlay.id)
+      let songToPlay: Song
+      
+      // Para agendamentos, usa música atual da pasta
+      if (executionType === 'scheduled') {
+        const folderData = database.getFolderCurrentSong(folder)
+        
+        if (folderData.songId) {
+          // Busca a música atual da pasta
+          const currentSong = songs.find(s => s.id === folderData.songId)
+          if (currentSong) {
+            songToPlay = currentSong
+            console.log(`Scheduled playback using folder current song: ${songToPlay.title} at ${folderData.position}s`)
+          } else {
+            // Música não encontrada, usa a primeira
+            songToPlay = songs[0]
+            console.log(`Folder current song not found, using first: ${songToPlay.title}`)
+          }
+        } else {
+          // Nenhuma música definida, usa a primeira
+          songToPlay = songs[0]
+          console.log(`No current song for folder, using first: ${songToPlay.title}`)
+        }
+      } else {
+        // Seleciona a música atual da pasta ou a primeira
+        const currentSongId = database.getSetting(`current_song_${folder}`)
+        let currentSongIndex = currentSongId ? songs.findIndex(s => s.id === currentSongId) : -1
+        if (currentSongIndex === -1) currentSongIndex = 0
+        songToPlay = songs[currentSongIndex]
+        database.setSetting(`current_song_${folder}`, songToPlay.id)
+      }
+      
       return await this.playSong(songToPlay, executionType)
     } catch (error) {
       console.error('Error playing from folder:', error)
@@ -252,13 +314,15 @@ export class AudioService {
       loggingService.logAudioOperation('stop', this.currentSong?.filename, true, { 
         songId: this.currentSong?.id,
         position: this.state.position,
-        resetPosition 
+        resetPosition,
+        executionType: this.state.executionType
       })
       this.mainWindow?.webContents.send('audio-stop')
       
-      // Only save position for scheduled playback
-      if (!resetPosition && this.currentSong && this.state.position > 0 && this.state.executionType === 'scheduled') {
+      // Salva posição ANTES de parar, se não for para resetar
+      if (!resetPosition && this.currentSong && this.state.position > 0) {
         database.updateSongPosition(this.currentSong.id, Math.floor(this.state.position))
+        console.log(`Position preserved: ${this.currentSong.title} at ${Math.floor(this.state.position)}s`)
       }
       
       this.state.isPlaying = false
@@ -266,14 +330,15 @@ export class AudioService {
       this.stopPositionUpdater()
       database.setSetting('audio_was_playing', 'false')
       
-      // Only reset position in database for scheduled playback
-      if (resetPosition && this.currentSong && this.state.executionType === 'scheduled') {
+      // Reset position in database only if explicitly requested
+      if (resetPosition && this.currentSong) {
         database.updateSongPosition(this.currentSong.id, 0)
+        this.state.position = 0
+        console.log(`Position reset: ${this.currentSong.title}`)
+      } else if (!resetPosition) {
+        console.log(`Position maintained: ${this.state.position}s for next playback`)
       }
       
-      if (resetPosition) {
-        this.state.position = 0
-      }
       return true
     }
     return false
@@ -303,17 +368,21 @@ export class AudioService {
     this.state.position = position
     this.state.duration = duration
     
-    // Only save position for scheduled playback, not manual
+    // Save position only for scheduled playback
     if (this.currentSong && position > 0 && this.state.executionType === 'scheduled') {
+      // Sistema antigo (por música)
       database.updateSongPosition(this.currentSong.id, Math.floor(position))
+      // Sistema novo (por pasta) - só para agendamentos
+      database.updateFolderPosition(this.currentSong.folder, Math.floor(position))
     }
     
     if (position >= duration - 0.5 && duration > 0) {
       this.stopPositionUpdater()
       if (this.currentSong) {
-        // Only reset position for scheduled playback
+        // Reset position when song ends - só para agendamentos
         if (this.state.executionType === 'scheduled') {
           database.updateSongPosition(this.currentSong.id, 0)
+          database.updateFolderPosition(this.currentSong.folder, 0)
         }
         this.onSongEnded()
       }
@@ -325,6 +394,7 @@ export class AudioService {
     this.positionUpdater = setInterval(() => {
       if (this.state.isPlaying && this.currentSong && this.state.executionType === 'scheduled') {
         database.updateSongPosition(this.currentSong.id, this.state.position)
+        database.updateFolderPosition(this.currentSong.folder, this.state.position)
       }
     }, 1000)
   }
@@ -414,10 +484,8 @@ export class AudioService {
 
     console.log(`Song ended: ${this.currentSong.title}, execution type: ${this.state.executionType}`)
     
-    // Only reset position in database for scheduled playback
-    if (this.state.executionType === 'scheduled') {
-      database.updateSongPosition(this.currentSong.id, 0)
-    }
+    // Reset position in database for both manual and scheduled playback when song ends
+    database.updateSongPosition(this.currentSong.id, 0)
     
     this.state.position = 0
     this.state.isPlaying = false

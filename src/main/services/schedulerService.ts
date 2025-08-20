@@ -159,13 +159,28 @@ export class SchedulerService {
   }
 
   private async executeSchedule(schedule: Schedule): Promise<void> {
-  if (
-    audioService.getState().isPlaying &&
-    audioService.getCurrentSong()?.folder === schedule.folder
-  ) {
-    console.warn(`Skipping schedule ${schedule.id} - already playing from same folder`)
-    return
-  }
+    const currentState = audioService.getState()
+    const currentSong = audioService.getCurrentSong()
+    
+    // Melhor verificação: só pula se estiver tocando da mesma pasta E for agendamento
+    if (
+      currentState.isPlaying &&
+      currentSong?.folder === schedule.folder &&
+      currentState.executionType === 'scheduled'
+    ) {
+      console.warn(`Skipping schedule ${schedule.id} - already playing scheduled content from same folder (${schedule.folder})`)
+      await loggingService.logSchedulerOperation('skip', schedule.id, true, { 
+        reason: 'already_playing_from_same_folder',
+        currentSong: currentSong.title,
+        folder: schedule.folder 
+      })
+      return
+    }
+    
+    // Se está tocando música manual de pasta diferente, permite que agendamento tome controle
+    if (currentState.isPlaying && currentState.executionType === 'manual') {
+      console.log(`Schedule ${schedule.id} taking control from manual playback`)
+    }
 
     try {
       console.log(`Executing schedule: ${schedule.id} - ${this.getDayName(schedule.day_of_week)} ${schedule.time} for ${schedule.duration_seconds}s`)

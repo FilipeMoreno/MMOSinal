@@ -21,7 +21,9 @@ let licenseService: LicenseService | null = null;
 let mainWindow: BrowserWindow | null = null
 let updateService: UpdateService | null = null
 let tray: Tray | null = null
+let trayUpdateInterval: NodeJS.Timeout | null = null
 let isQuitting = false
+let isQuittingFromMenu = false
 
 // Register custom protocol schemes as privileged before app ready
 protocol.registerSchemesAsPrivileged([
@@ -63,6 +65,50 @@ const createMusicFolders = (): void => {
   folders.forEach(folder => getMusicFolderPath(folder))
 }
 
+// Função para atualizar status do tray com progresso de áudio
+const updateTrayStatus = async (): Promise<void> => {
+  if (!tray) return
+
+  try {
+    const audioState = audioService.getState()
+    const currentSong = audioService.getCurrentSong()
+    
+    let statusIcon = '🔴' // Parado (vermelho)
+    let statusText = 'Parado'
+    let progressBar = ''
+    
+    if (audioState.isPlaying) {
+      statusIcon = '🟢' // Tocando (verde)
+      statusText = 'Tocando'
+      
+      // Cria barra de progresso visual se há música tocando
+      if (currentSong && audioState.duration > 0) {
+        const progress = (audioState.position / audioState.duration) * 100
+        const barLength = 10
+        const filledBars = Math.round((progress / 100) * barLength)
+        progressBar = `\n[${'█'.repeat(filledBars)}${'░'.repeat(barLength - filledBars)}] ${Math.round(progress)}%`
+      }
+    } else if (audioState.isPaused) {
+      statusIcon = '🟡' // Pausado (amarelo)
+      statusText = 'Pausado'
+    }
+
+    // Atualiza tooltip do tray
+    const songInfo = currentSong ? `\n🎵 ${currentSong.title}` : ''
+    const executionType = audioState.executionType === 'scheduled' ? ' (Agendado)' : audioState.executionType === 'manual' ? ' (Manual)' : ''
+    const timeInfo = audioState.isPlaying || audioState.isPaused ? 
+      `\n⏱️ ${Math.floor(audioState.position / 60)}:${(audioState.position % 60).toFixed(0).padStart(2, '0')} / ${Math.floor(audioState.duration / 60)}:${(audioState.duration % 60).toFixed(0).padStart(2, '0')}` : ''
+    
+    const tooltip = `${statusIcon} MMOSinal - Sistema de Sinal Escolar\n📊 Status: ${statusText}${executionType}${songInfo}${timeInfo}${progressBar}`
+    
+    tray.setToolTip(tooltip)
+  } catch (error) {
+    // Em caso de erro, usa tooltip padrão
+    tray.setToolTip('🔴 MMOSinal - Sistema de Sinal Escolar')
+    console.error('Error updating tray status:', error)
+  }
+}
+
 // Função para criar system tray
 const createTray = (): void => {
   // Cria o ícone do tray (usa o mesmo ícone da aplicação)
@@ -70,7 +116,7 @@ const createTray = (): void => {
   const trayIcon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 })
   
   tray = new Tray(trayIcon)
-  tray.setToolTip('MMOSinal - Sistema de Sinal Escolar')
+  updateTrayStatus() // Initialize with current status
   
   // Menu contextual do tray
   const contextMenu = Menu.buildFromTemplate([
@@ -170,6 +216,9 @@ const createTray = (): void => {
     }
   })
   
+  // Inicia atualização periódica do tray (a cada 2 segundos)
+  trayUpdateInterval = setInterval(updateTrayStatus, 2000)
+  
   ErrorLogger.success('System tray created successfully', null, 'main.createTray')
   loggingService.info('System tray created successfully', 'SYSTEM_TRAY')
 }
@@ -259,6 +308,8 @@ const createMenu = (): void => {
           label: 'Sair',
           accelerator: 'Ctrl+Q',
           click: () => {
+            isQuittingFromMenu = true
+            isQuitting = true
             app.quit()
           }
         }
@@ -350,7 +401,7 @@ const createWindow = (): void => {
     try {
       const minimizeToTray = database.getSetting('minimize_to_tray') !== '0' // Default: true
       
-      if (!isQuitting && minimizeToTray) {
+      if (!isQuitting && !isQuittingFromMenu && minimizeToTray) {
         event.preventDefault()
         mainWindow?.hide()
         
@@ -370,7 +421,23 @@ const createWindow = (): void => {
   })
 }
 
-app.whenReady().then(async () => {
+// Verificação de instância única
+const gotTheLock = app.requestSingleInstanceLock()
+
+if (!gotTheLock) {
+  console.log('Another instance of MMOSinal is already running')
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    // Alguém tentou executar uma segunda instância, focamos nossa janela
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
+      mainWindow.focus()
+    }
+  })
+
+  app.whenReady().then(async () => {
   // Register custom protocol for serving audio files
   protocol.registerStreamProtocol('mmosinal-audio', (request, callback) => {
     try {
@@ -481,11 +548,33 @@ app.whenReady().then(async () => {
     updateService.autoCheckForUpdates()
   }
 
-  // Check license status on app start
-  if (licenseService && !licenseService.isLicensed()) {
-    console.log('Application is not licensed. Showing license prompt.')
-    // You might want to show a specific window/dialog here
-    // For now, we'll just log and let the UI handle it.
+  // Check license status on app start and log details
+  if (licenseService) {
+    const isLicensed = licenseService.isLicensed()
+    const licenseReport = licenseService.generateLicenseReport()
+    
+    console.log(`MMOSinal License Status: ${isLicensed ? 'LICENSED' : 'UNLICENSED'}`)
+    
+    if (!isLicensed) {
+      const trialInfo = licenseService.getTrialInfo()
+      if (trialInfo) {
+        if (trialInfo.isExpired && !trialInfo.isInGracePeriod) {
+          console.warn('⚠️ Trial period has expired completely. Some features may be restricted.')
+        } else if (trialInfo.isInGracePeriod) {
+          console.warn(`⚠️ Trial expired but in grace period: ${trialInfo.gracePeriodDays - (trialInfo.daysUsed - trialInfo.maxDays)} days remaining`)
+        } else {
+          console.log(`🎯 Trial active: ${trialInfo.remainingDays} days remaining`)
+        }
+      }
+    } else {
+      const licenseInfo = licenseService.getActivatedLicenseInfo()
+      if (licenseInfo) {
+        console.log(`✅ Licensed: ${licenseInfo.type} (${licenseInfo.isOnlineActivated ? 'online' : 'offline'})`)
+      }
+    }
+    
+    // Log detailed report for debugging
+    console.log('License Report:', JSON.stringify(licenseReport, null, 2))
   }
 
   // Initialize backup service
@@ -510,7 +599,7 @@ app.whenReady().then(async () => {
   app.on('window-all-closed', () => {
     // No macOS, apps geralmente ficam ativos mesmo quando todas as janelas são fechadas
     // No Windows/Linux, mantemos rodando se tray estiver ativo
-    if (process.platform !== 'darwin' && !isQuitting) {
+    if (process.platform !== 'darwin' && !isQuitting && !isQuittingFromMenu) {
       // Não faz nada - deixa o app rodando em background com o tray
       console.log('All windows closed, but keeping app running in system tray')
     } else if (process.platform === 'darwin') {
@@ -519,9 +608,10 @@ app.whenReady().then(async () => {
       app.quit()
     }
   })
-})
+  })
+}
 
-// Cleanup on quit
+// Cleanup on quit - otimizado para fechamento rápido
 app.on('before-quit', async (event) => {
   if (!isQuitting) {
     event.preventDefault()
@@ -529,31 +619,56 @@ app.on('before-quit', async (event) => {
   }
   
   event.preventDefault()
+  console.log('Running optimized cleanup before quit...')
+  
+  // Timeout para garantir que o app não trave no fechamento
+  const cleanupTimeout = setTimeout(() => {
+    console.warn('Cleanup timeout reached, forcing exit')
+    app.exit()
+  }, 3000) // 3 segundos máximo para cleanup
+  
   try {
-    console.log('Running cleanup before quit...')
-    
-    // 1. Stop services that don't depend on the database
-    schedulerService.cleanup()
-    audioService.cleanup()
-    backupService.stopAutoBackup()
-    timeService.cleanup()
-
-    // 2. Create exit backup (if enabled)
-    await backupService.createExitBackup()
-
-    // 3. Close the database connection
-    database.close()
-    
-    // 4. Destroy tray
+    // 1. Stop tray updates imediatamente
+    if (trayUpdateInterval) {
+      clearInterval(trayUpdateInterval)
+      trayUpdateInterval = null
+    }
     if (tray) {
       tray.destroy()
       tray = null
     }
     
-    console.log('Cleanup finished, exiting application.')
+    // 2. Stop services rapidamente (sem aguardar operações longas)
+    schedulerService.cleanup()
+    audioService.cleanup()
+    backupService.stopAutoBackup()
+    timeService.cleanup()
+    
+    // 3. Cleanup license service
+    if (licenseService) {
+      licenseService.cleanup()
+    }
+    
+    // 4. Close database connection rapidamente
+    database.close()
+    
+    // 5. Create exit backup apenas se enabled e não for do menu (para não atrasar)
+    if (!isQuittingFromMenu) {
+      try {
+        await Promise.race([
+          backupService.createExitBackup(),
+          new Promise(resolve => setTimeout(resolve, 1500)) // Máximo 1.5s para backup
+        ])
+      } catch (error) {
+        console.warn('Exit backup skipped due to timeout or error:', error)
+      }
+    }
+    
+    console.log('Optimized cleanup finished, exiting application.')
   } catch (error) {
     console.error('Error during cleanup:', error)
   } finally {
+    clearTimeout(cleanupTimeout)
     app.exit()
   }
 })
@@ -598,6 +713,20 @@ ipcMain.handle('get-current-changelog', async () => {
       success: false,
       error: error instanceof Error ? error.message : 'Erro desconhecido'
     }
+  }
+})
+
+// Window operations
+ipcMain.handle('window-set-title', async (_, title: string) => {
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setTitle(title)
+      return { success: true }
+    }
+    return { success: false, error: 'Window not available' }
+  } catch (error) {
+    console.error('Error setting window title:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
   }
 })
 
@@ -746,6 +875,20 @@ ipcMain.handle('db-get-all-settings', () => {
     settingsObject[setting.key] = setting.value
   })
   return settingsObject
+})
+
+// Navigation
+ipcMain.handle('navigation-navigate', (_, destination: string) => {
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('navigate-to-tab', destination)
+      return { success: true }
+    }
+    return { success: false, error: 'Window not available' }
+  } catch (error) {
+    console.error('Error navigating:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+  }
 })
 
 // Songs
@@ -1329,7 +1472,7 @@ ipcMain.handle('backup-export', async (_, fileName: string) => {
 
 // License operations
 ipcMain.handle('license-validate', async (_, key: string) => {
-  return licenseService!.validateLicense(key)
+  return await licenseService!.validateLicense(key)
 })
 
 ipcMain.handle('license-activate', async (_, key: string, customerInfo?: { name: string; email: string; company?: string }) => {
@@ -1374,6 +1517,84 @@ ipcMain.handle('license-get-trial-info', () => {
 
 ipcMain.handle('license-has-feature', (_, feature: string) => {
   return licenseService!.hasFeature(feature)
+})
+
+// Enhanced license feature checking with detailed info
+ipcMain.handle('license-check-feature-access', (_, feature: string) => {
+  const isLicensed = licenseService!.isLicensed()
+  const hasFeature = licenseService!.hasFeature(feature)
+  const licenseInfo = licenseService!.getActivatedLicenseInfo()
+  const trialInfo = licenseService!.getTrialInfo()
+  
+  return {
+    hasAccess: hasFeature,
+    isLicensed,
+    reason: !hasFeature ? 
+      (!isLicensed ? 
+        (trialInfo?.isExpired ? 'trial_expired' : 'trial_limited') 
+        : 'license_limited'
+      ) : 'allowed',
+    licenseType: licenseInfo?.type || (trialInfo && !trialInfo.isExpired ? 'trial' : null),
+    upgradeRequired: !hasFeature && isLicensed
+  }
+})
+
+// Function to check if advanced features should be available
+ipcMain.handle('license-is-advanced-features-available', () => {
+  return licenseService!.hasFeature('advanced_scheduling') && 
+         licenseService!.hasFeature('unlimited_folders')
+})
+
+// Function to get license restrictions
+ipcMain.handle('license-get-restrictions', () => {
+  const licenseInfo = licenseService!.getActivatedLicenseInfo()
+  const trialInfo = licenseService!.getTrialInfo()
+  const isLicensed = licenseService!.isLicensed()
+  
+  const restrictions = {
+    maxFolders: 5,
+    maxSchedules: 10,
+    maxBackups: 3,
+    advancedFeatures: false,
+    networkSync: false,
+    prioritySupport: false
+  }
+  
+  if (isLicensed && licenseInfo) {
+    switch (licenseInfo.type) {
+      case 'standard':
+        restrictions.maxFolders = 20
+        restrictions.maxSchedules = 50
+        restrictions.maxBackups = 10
+        restrictions.advancedFeatures = true
+        break
+      case 'professional':
+        restrictions.maxFolders = -1 // unlimited
+        restrictions.maxSchedules = -1 // unlimited
+        restrictions.maxBackups = -1 // unlimited
+        restrictions.advancedFeatures = true
+        restrictions.networkSync = true
+        restrictions.prioritySupport = true
+        break
+      case 'enterprise':
+        restrictions.maxFolders = -1
+        restrictions.maxSchedules = -1
+        restrictions.maxBackups = -1
+        restrictions.advancedFeatures = true
+        restrictions.networkSync = true
+        restrictions.prioritySupport = true
+        break
+    }
+  } else if (trialInfo && !trialInfo.isExpired) {
+    // Trial restrictions remain as default
+  } else {
+    // Expired trial - very limited
+    restrictions.maxFolders = 2
+    restrictions.maxSchedules = 3
+    restrictions.maxBackups = 1
+  }
+  
+  return restrictions
 })
 
 ipcMain.handle('license-generate-report', () => {

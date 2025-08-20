@@ -21,12 +21,14 @@ import { useRendererAudio } from './hooks/useRendererAudio'
 import { ConfirmDialogProvider } from './hooks/useConfirmDialog'
 import { useSyncedTime } from './hooks/useSyncedTime'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
+import { useWindowTitle } from './hooks/useWindowTitle'
 import { Toaster } from './components/ui/toaster'
 import SettingsPage from './pages/SettingsPage'
 import BackupPage from './pages/BackupPage'
 import ShortcutConfigPage from './pages/ShortcutConfigPage'
 import AboutPage from './pages/AboutPage'
 import SetupPage from './pages/SetupPage'
+import { LicenseDetailsPage } from './components/LicenseDetailsPage'
 
 function AppContent() {
   // Initialize renderer-side audio handler (now using Web Audio API)
@@ -41,9 +43,12 @@ function AppContent() {
   // Initialize keyboard shortcuts
   const { shortcuts, isEnabled: shortcutsEnabled, setIsEnabled: setShortcutsEnabled, loadShortcuts } = useKeyboardShortcuts()
   
+  // Initialize window title status LED
+  useWindowTitle()
+  
   const [theme, setTheme] = React.useState<'light' | 'dark'>('light')
   const [activeTab, setActiveTab] = React.useState('dashboard')
-  const [currentPage, setCurrentPage] = React.useState<'main' | 'settings' | 'backup' | 'shortcuts' | 'about'>('main')
+  const [currentPage, setCurrentPage] = React.useState<'main' | 'settings' | 'backup' | 'shortcuts' | 'about' | 'license-details'>('main')
   const [nextSignal, setNextSignal] = React.useState<{
     schedule: any
     timeUntil: string
@@ -230,6 +235,8 @@ function AppContent() {
           setCurrentPage('shortcuts')
         } else if (destination === 'about') {
           setCurrentPage('about')
+        } else if (destination === 'license-details') {
+          setCurrentPage('license-details')
         } else if (destination === 'main') {
           setCurrentPage('main')
         } else {
@@ -650,6 +657,17 @@ Esta versão representa um sistema de atualização completamente refeito e prof
       <ConfirmDialogProvider>
         <div className={theme}>
           <AboutPage onNavigateBack={handleNavigateBack} />
+          <Toaster />
+        </div>
+      </ConfirmDialogProvider>
+    )
+  }
+
+  if (currentPage === 'license-details') {
+    return (
+      <ConfirmDialogProvider>
+        <div className={theme}>
+          <LicenseDetailsPage onNavigateBack={handleNavigateBack} />
           <Toaster />
         </div>
       </ConfirmDialogProvider>
