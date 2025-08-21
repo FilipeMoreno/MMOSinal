@@ -22,6 +22,7 @@ import { Label } from './ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import { useToast } from '../hooks/useToast'
 import { useConfirmDialog } from '../hooks/useConfirmDialog'
+import R2BackupSettings from './R2BackupSettings'
 
 interface BackupFile {
   name: string
@@ -612,6 +613,9 @@ export function BackupManager() {
           )}
         </CardContent>
       </Card>
+      <div className="mt-8">
+        <R2BackupSettings />
+      </div>
     </div>
   )
 }

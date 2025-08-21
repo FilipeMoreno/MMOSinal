@@ -1,5 +1,5 @@
 import React from 'react'
-import { Settings, Volume2, Info, Sun, Moon, AlertTriangle, RotateCcw, Clock, RefreshCw, Database, Keyboard, Shield } from 'lucide-react'
+import { Settings, Volume2, Info, Sun, Moon, AlertTriangle, RotateCcw, Clock, RefreshCw, Database, Keyboard, Shield, Logs } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Button } from './ui/button'
 import { Slider } from './ui/slider'
@@ -9,11 +9,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs'
 import { useConfirmDialog } from '../hooks/useConfirmDialog'
 import { useToast } from '../hooks/useToast'
 import { useSyncedTime } from '../hooks/useSyncedTime'
-import { useLicenseFeatures } from '../hooks/useLicenseFeatures'
 import { BackupManager } from './BackupManager'
 import { ShortcutsConfig } from './ShortcutsConfig'
-import { LicenseManager } from './LicenseManager'
-import { LicenseFeatureGuard, LimitIndicator } from './LicenseFeatureGuard'
+import LogViewer from './LogViewer'
 
 interface SettingsManagerProps {
   onThemeChange?: () => void
@@ -25,7 +23,6 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light', onShort
   const { toast } = useToast()
   const { confirm } = useConfirmDialog()
   const { syncStatus, timeDifference, forceSync } = useSyncedTime()
-  const { restrictions, isLicensed, canCreateBackup } = useLicenseFeatures()
   const [settings, setSettings] = React.useState({
     volume: 80,
     autoStart: true,
@@ -457,7 +454,7 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light', onShort
 
   return (
     <Tabs defaultValue="general" className="space-y-6">
-      <TabsList className="grid w-full grid-cols-5">
+      <TabsList className="grid w-full grid-cols-6">
         <TabsTrigger value="general" className="flex items-center gap-2">
           <Settings className="h-4 w-4" />
           Geral
@@ -473,6 +470,10 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light', onShort
         <TabsTrigger value="license" className="flex items-center gap-2">
           <Shield className="h-4 w-4" />
           Licença
+        </TabsTrigger>
+        <TabsTrigger value="logs" className="flex items-center gap-2">
+          <Logs className="h-4 w-4" />
+          Logs
         </TabsTrigger>
         <TabsTrigger value="system" className="flex items-center gap-2">
           <Info className="h-4 w-4" />
@@ -708,178 +709,182 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light', onShort
       </TabsContent>
 
       <TabsContent value="license">
-        <LicenseManager onLicenseChanged={onShortcutsChanged} />
+      </TabsContent>
+      <TabsContent value="logs">
+        <LogViewer />
       </TabsContent>
 
       <TabsContent value="system">
 
-      {/* Zona Perigosa */}
-      <Card className="shadow-sm border-red-200 bg-red-50/50">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-red-800">
-            <AlertTriangle className="h-5 w-5" />
-            Zona Perigosa
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <Label className="text-red-800">Resetar Programa</Label>
-              <p className="text-sm text-red-600">
-                Remove todos os dados e restaura as configurações padrão
-              </p>
-            </div>
-            <Button
-              variant="destructive"
-              onClick={handleResetProgram}
-              disabled={isResetting}
-              className="flex items-center gap-2"
-            >
-              <RotateCcw className={`h-4 w-4 ${isResetting ? 'animate-spin' : ''}`} />
-              {isResetting ? 'Resetando...' : 'Resetar'}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Informações do Sistema */}
-      <Card className="shadow-sm border-gray-200 bg-gray-50/20">
-        <CardHeader>
-          <CardTitle className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Info className="h-5 w-5" />
-              Informações do Sistema
-            </div>
-            <Button
-              onClick={() => {
-                loadSystemInfo()
-                loadScheduleCount()
-              }}
-              variant="outline"
-              size="sm"
-            >
-              <RefreshCw className="h-4 w-4 mr-2" />
-              Atualizar
-            </Button>
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          {/* Informações Básicas */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div className="space-y-1">
-              <p className="font-medium">Versão do Aplicativo</p>
-              <p className="text-sm text-muted-foreground">{appVersion}</p>
-            </div>
-            <div className="space-y-1">
-              <p className="font-medium">Plataforma</p>
-              <p className="text-sm text-muted-foreground">{systemInfo.platform}</p>
-            </div>
-            <div className="space-y-1">
-              <p className="font-medium">Agendamentos</p>
-              <p className="text-sm text-muted-foreground">
-                {scheduleCount.active} ativos de {scheduleCount.total} total
-              </p>
-            </div>
-            <div className="space-y-1">
-              <p className="font-medium">Total de Músicas</p>
-              <p className="text-sm text-muted-foreground">
-                {systemInfo.musicStats.totalSongs} arquivos
-              </p>
-            </div>
-            <div className="space-y-1">
-              <p className="font-medium">Pastas de Música</p>
-              <p className="text-sm text-muted-foreground">
-                {systemInfo.musicStats.totalFolders} pastas
-              </p>
-            </div>
-            <div className="space-y-1">
-              <p className="font-medium">Espaço de Música</p>
-              <p className="text-sm text-muted-foreground">
-                {formatFileSize(systemInfo.musicStats.totalSize)}
-              </p>
-            </div>
-          </div>
-
-          {/* Status de Serviços */}
-          <div className="border-t pt-4">
-            <h4 className="font-medium mb-3">Status dos Serviços</h4>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="flex items-center justify-between">
-                <span className="text-sm">Agendamentos</span>
-                <div className="flex items-center gap-2">
-                  <div className={`h-2 w-2 rounded-full ${settings.autoStart ? 'bg-green-500' : 'bg-gray-400'}`} />
-                  <span className="text-sm text-muted-foreground">
-                    {settings.autoStart ? 'Ativo' : 'Inativo'}
-                  </span>
-                </div>
+      <div className='space-y-4'>
+        {/* Informações do Sistema */}
+        <Card className="shadow-sm border-gray-200 bg-gray-50/20">
+          <CardHeader>
+            <CardTitle className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Info className="h-5 w-5" />
+                Informações do Sistema
               </div>
-              
-              <div className="flex items-center justify-between">
-                <span className="text-sm">Sincronização de Hora</span>
-                <div className="flex items-center gap-2">
-                  <div className={`h-2 w-2 rounded-full ${
-                    syncStatus?.isSynced ? 'bg-green-500' : 
-                    syncStatus?.isOnline ? 'bg-yellow-500 animate-pulse' : 
-                    'bg-gray-400'
-                  }`} />
-                  <span className="text-sm text-muted-foreground">
-                    {syncStatus?.isSynced ? 'Sincronizado' : 
-                     syncStatus?.isOnline ? 'Sincronizando' : 
-                     'Offline'}
-                  </span>
-                </div>
+              <Button
+                onClick={() => {
+                  loadSystemInfo()
+                  loadScheduleCount()
+                }}
+                variant="outline"
+                size="sm"
+              >
+                <RefreshCw className="h-4 w-4 mr-2" />
+                Atualizar
+              </Button>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            {/* Informações Básicas */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="space-y-1">
+                <p className="font-medium">Versão do Aplicativo</p>
+                <p className="text-sm text-muted-foreground">{appVersion}</p>
               </div>
-
-              <div className="flex items-center justify-between">
-                <span className="text-sm">Inicialização Automática</span>
-                <div className="flex items-center gap-2">
-                  <div className={`h-2 w-2 rounded-full ${settings.startWithWindows ? 'bg-green-500' : 'bg-gray-400'}`} />
-                  <span className="text-sm text-muted-foreground">
-                    {settings.startWithWindows ? 'Ativo' : 'Inativo'}
-                  </span>
-                </div>
+              <div className="space-y-1">
+                <p className="font-medium">Plataforma</p>
+                <p className="text-sm text-muted-foreground">{systemInfo.platform}</p>
               </div>
-
-              <div className="flex items-center justify-between">
-                <span className="text-sm">Bandeja do Sistema</span>
-                <div className="flex items-center gap-2">
-                  <div className={`h-2 w-2 rounded-full ${settings.minimizeToTray ? 'bg-green-500' : 'bg-gray-400'}`} />
-                  <span className="text-sm text-muted-foreground">
-                    {settings.minimizeToTray ? 'Ativo' : 'Inativo'}
-                  </span>
-                </div>
+              <div className="space-y-1">
+                <p className="font-medium">Agendamentos</p>
+                <p className="text-sm text-muted-foreground">
+                  {scheduleCount.active} ativos de {scheduleCount.total} total
+                </p>
+              </div>
+              <div className="space-y-1">
+                <p className="font-medium">Total de Músicas</p>
+                <p className="text-sm text-muted-foreground">
+                  {systemInfo.musicStats.totalSongs} arquivos
+                </p>
+              </div>
+              <div className="space-y-1">
+                <p className="font-medium">Pastas de Música</p>
+                <p className="text-sm text-muted-foreground">
+                  {systemInfo.musicStats.totalFolders} pastas
+                </p>
+              </div>
+              <div className="space-y-1">
+                <p className="font-medium">Espaço Utilizado</p>
+                <p className="text-sm text-muted-foreground">
+                  {formatFileSize(systemInfo.musicStats.totalSize)}
+                </p>
               </div>
             </div>
-          </div>
 
-          {/* Informações de Backup */}
-          {systemInfo.lastBackup && (
+            {/* Status de Serviços */}
             <div className="border-t pt-4">
-              <h4 className="font-medium mb-3">Backup</h4>
+              <h4 className="font-medium mb-3">Status dos Serviços</h4>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-1">
-                  <p className="text-sm font-medium">Último Backup</p>
-                  <p className="text-sm text-muted-foreground">
-                    {systemInfo.lastBackup.toLocaleDateString('pt-BR', {
-                      day: '2-digit',
-                      month: '2-digit',
-                      year: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit'
-                    })}
-                  </p>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm">Agendamentos</span>
+                  <div className="flex items-center gap-2">
+                    <div className={`h-2 w-2 rounded-full ${settings.autoStart ? 'bg-green-500' : 'bg-gray-400'}`} />
+                    <span className="text-sm text-muted-foreground">
+                      {settings.autoStart ? 'Ativo' : 'Inativo'}
+                    </span>
+                  </div>
                 </div>
-                <div className="space-y-1">
-                  <p className="text-sm font-medium">Tempo desde o último</p>
-                  <p className="text-sm text-muted-foreground">
-                    {getRelativeTime(systemInfo.lastBackup)}
-                  </p>
+                
+                <div className="flex items-center justify-between">
+                  <span className="text-sm">Sincronização de Hora</span>
+                  <div className="flex items-center gap-2">
+                    <div className={`h-2 w-2 rounded-full ${
+                      syncStatus?.isSynced ? 'bg-green-500' : 
+                      syncStatus?.isOnline ? 'bg-yellow-500 animate-pulse' : 
+                      'bg-gray-400'
+                    }`} />
+                    <span className="text-sm text-muted-foreground">
+                      {syncStatus?.isSynced ? 'Sincronizado' : 
+                      syncStatus?.isOnline ? 'Sincronizando' : 
+                      'Offline'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <span className="text-sm">Inicialização Automática</span>
+                  <div className="flex items-center gap-2">
+                    <div className={`h-2 w-2 rounded-full ${settings.startWithWindows ? 'bg-green-500' : 'bg-gray-400'}`} />
+                    <span className="text-sm text-muted-foreground">
+                      {settings.startWithWindows ? 'Ativo' : 'Inativo'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <span className="text-sm">Bandeja do Sistema</span>
+                  <div className="flex items-center gap-2">
+                    <div className={`h-2 w-2 rounded-full ${settings.minimizeToTray ? 'bg-green-500' : 'bg-gray-400'}`} />
+                    <span className="text-sm text-muted-foreground">
+                      {settings.minimizeToTray ? 'Ativo' : 'Inativo'}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
-          )}
-        </CardContent>
-      </Card>
+
+            {/* Informações de Backup */}
+            {systemInfo.lastBackup && (
+              <div className="border-t pt-4">
+                <h4 className="font-medium mb-3">Backup</h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium">Último Backup</p>
+                    <p className="text-sm text-muted-foreground">
+                      {systemInfo.lastBackup.toLocaleDateString('pt-BR', {
+                        day: '2-digit',
+                        month: '2-digit',
+                        year: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit'
+                      })}
+                    </p>
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium">Tempo desde o último</p>
+                    <p className="text-sm text-muted-foreground">
+                      {getRelativeTime(systemInfo.lastBackup)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Zona Perigosa */}
+        <Card className="shadow-sm border-red-200 bg-red-50/50">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-red-800">
+              <AlertTriangle className="h-5 w-5" />
+              Zona Perigosa
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <Label className="text-red-800">Resetar Programa</Label>
+                <p className="text-sm text-red-600">
+                  Remove todos os dados e restaura as configurações padrão
+                </p>
+              </div>
+              <Button
+                variant="destructive"
+                onClick={handleResetProgram}
+                disabled={isResetting}
+                className="flex items-center gap-2"
+              >
+                <RotateCcw className={`h-4 w-4 ${isResetting ? 'animate-spin' : ''}`} />
+                {isResetting ? 'Resetando...' : 'Resetar'}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
 
       </TabsContent>
     </Tabs>

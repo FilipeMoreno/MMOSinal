@@ -29,7 +29,6 @@ import BackupPage from './pages/BackupPage'
 import ShortcutConfigPage from './pages/ShortcutConfigPage'
 import AboutPage from './pages/AboutPage'
 import SetupPage from './pages/SetupPage'
-import { LicenseDetailsPage } from './components/LicenseDetailsPage'
 
 function AppContent() {
   // Initialize renderer-side audio handler (now using Web Audio API)

@@ -8,15 +8,11 @@ import { audioService } from './services/audioService'
 import { schedulerService } from './services/schedulerService'
 import { backupService } from './services/backupService'
 import { UpdateService } from './services/updateService'
-import { LicenseService } from './services/licenseService'
 import { timeService } from './services/timeService'
 import { ErrorLogger, createError, ERROR_CODES } from '../shared/errorCodes'
 import { loggingService } from './services/loggingService'
 import { r2BackupService } from './services/r2BackupService'
 
-// --- MUDANÇA IMPORTANTE (Passo 1) ---
-// Declaramos a variável aqui, mas não a inicializamos ainda.
-let licenseService: LicenseService | null = null;
 
 
 let mainWindow: BrowserWindow | null = null
@@ -510,7 +506,6 @@ if (!gotTheLock) {
 
   // --- MUDANÇA IMPORTANTE (Passo 2) ---
   // Agora que a base de dados está pronta, podemos inicializar os serviços.
-  licenseService = new LicenseService();
 
   // Create music folders
   createMusicFolders()
@@ -549,34 +544,6 @@ if (!gotTheLock) {
     updateService.autoCheckForUpdates()
   }
 
-  // Check license status on app start and log details
-  if (licenseService) {
-    const isLicensed = licenseService.isLicensed()
-    const licenseReport = licenseService.generateLicenseReport()
-    
-    console.log(`MMOSinal License Status: ${isLicensed ? 'LICENSED' : 'UNLICENSED'}`)
-    
-    if (!isLicensed) {
-      const trialInfo = licenseService.getTrialInfo()
-      if (trialInfo) {
-        if (trialInfo.isExpired && !trialInfo.isInGracePeriod) {
-          console.warn('⚠️ Trial period has expired completely. Some features may be restricted.')
-        } else if (trialInfo.isInGracePeriod) {
-          console.warn(`⚠️ Trial expired but in grace period: ${trialInfo.gracePeriodDays - (trialInfo.daysUsed - trialInfo.maxDays)} days remaining`)
-        } else {
-          console.log(`🎯 Trial active: ${trialInfo.remainingDays} days remaining`)
-        }
-      }
-    } else {
-      const licenseInfo = licenseService.getActivatedLicenseInfo()
-      if (licenseInfo) {
-        console.log(`✅ Licensed: ${licenseInfo.type} (${licenseInfo.isOnlineActivated ? 'online' : 'offline'})`)
-      }
-    }
-    
-    // Log detailed report for debugging
-    console.log('License Report:', JSON.stringify(licenseReport, null, 2))
-  }
 
   // Initialize backup service
   try {
@@ -645,10 +612,7 @@ app.on('before-quit', async (event) => {
     backupService.stopAutoBackup()
     timeService.cleanup()
     
-    // 3. Cleanup license service
-    if (licenseService) {
-      licenseService.cleanup()
-    }
+    // 3. Cleanup license service (removed)
     
     // 4. Close database connection rapidamente
     database.close()
@@ -1471,136 +1435,6 @@ ipcMain.handle('backup-export', async (_, fileName: string) => {
   return await backupService.exportBackup(fileName)
 })
 
-// License operations
-ipcMain.handle('license-validate', async (_, key: string) => {
-  return await licenseService!.validateLicense(key)
-})
-
-ipcMain.handle('license-activate', async (_, key: string, customerInfo?: { name: string; email: string; company?: string }) => {
-  return licenseService!.activateLicense(key, customerInfo)
-})
-
-ipcMain.handle('license-deactivate', () => {
-  return licenseService!.deactivateLicense()
-})
-
-ipcMain.handle('license-get-status', () => {
-  const isLicensed = licenseService!.isLicensed()
-  const licenseInfo = licenseService!.getActivatedLicenseInfo()
-  const trialInfo = licenseService!.getTrialInfo()
-  
-  return {
-    licensed: isLicensed,
-    hasActiveLicense: !!licenseInfo,
-    licenseType: licenseInfo?.type || null,
-    isTrialExpired: trialInfo?.isExpired || false,
-    daysRemaining: licenseInfo?.expiryDate ? 
-      Math.max(0, Math.ceil((new Date(licenseInfo.expiryDate).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24))) : 
-      null
-  }
-})
-
-ipcMain.handle('license-get-info', () => {
-  const licenseInfo = licenseService!.getActivatedLicenseInfo()
-  const activatedKey = licenseService!.getActivatedLicense()
-  
-  return {
-    licenseInfo,
-    activatedKey,
-    isLicensed: !!licenseInfo,
-    hardwareId: licenseInfo?.hardwareId
-  }
-})
-
-ipcMain.handle('license-get-trial-info', () => {
-  return licenseService!.getTrialInfo()
-})
-
-ipcMain.handle('license-has-feature', (_, feature: string) => {
-  return licenseService!.hasFeature(feature)
-})
-
-// Enhanced license feature checking with detailed info
-ipcMain.handle('license-check-feature-access', (_, feature: string) => {
-  const isLicensed = licenseService!.isLicensed()
-  const hasFeature = licenseService!.hasFeature(feature)
-  const licenseInfo = licenseService!.getActivatedLicenseInfo()
-  const trialInfo = licenseService!.getTrialInfo()
-  
-  return {
-    hasAccess: hasFeature,
-    isLicensed,
-    reason: !hasFeature ? 
-      (!isLicensed ? 
-        (trialInfo?.isExpired ? 'trial_expired' : 'trial_limited') 
-        : 'license_limited'
-      ) : 'allowed',
-    licenseType: licenseInfo?.type || (trialInfo && !trialInfo.isExpired ? 'trial' : null),
-    upgradeRequired: !hasFeature && isLicensed
-  }
-})
-
-// Function to check if advanced features should be available
-ipcMain.handle('license-is-advanced-features-available', () => {
-  return licenseService!.hasFeature('advanced_scheduling') && 
-         licenseService!.hasFeature('unlimited_folders')
-})
-
-// Function to get license restrictions
-ipcMain.handle('license-get-restrictions', () => {
-  const licenseInfo = licenseService!.getActivatedLicenseInfo()
-  const trialInfo = licenseService!.getTrialInfo()
-  const isLicensed = licenseService!.isLicensed()
-  
-  const restrictions = {
-    maxFolders: 5,
-    maxSchedules: 10,
-    maxBackups: 3,
-    advancedFeatures: false,
-    networkSync: false,
-    prioritySupport: false
-  }
-  
-  if (isLicensed && licenseInfo) {
-    switch (licenseInfo.type) {
-      case 'standard':
-        restrictions.maxFolders = 20
-        restrictions.maxSchedules = 50
-        restrictions.maxBackups = 10
-        restrictions.advancedFeatures = true
-        break
-      case 'professional':
-        restrictions.maxFolders = -1 // unlimited
-        restrictions.maxSchedules = -1 // unlimited
-        restrictions.maxBackups = -1 // unlimited
-        restrictions.advancedFeatures = true
-        restrictions.networkSync = true
-        restrictions.prioritySupport = true
-        break
-      case 'enterprise':
-        restrictions.maxFolders = -1
-        restrictions.maxSchedules = -1
-        restrictions.maxBackups = -1
-        restrictions.advancedFeatures = true
-        restrictions.networkSync = true
-        restrictions.prioritySupport = true
-        break
-    }
-  } else if (trialInfo && !trialInfo.isExpired) {
-    // Trial restrictions remain as default
-  } else {
-    // Expired trial - very limited
-    restrictions.maxFolders = 2
-    restrictions.maxSchedules = 3
-    restrictions.maxBackups = 1
-  }
-  
-  return restrictions
-})
-
-ipcMain.handle('license-generate-report', () => {
-  return licenseService!.generateLicenseReport()
-})
 
 ipcMain.handle('backup-start-auto', () => {
   backupService.startAutoBackup()

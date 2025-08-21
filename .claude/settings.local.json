@@ -41,7 +41,8 @@
       "Bash(npm ci:*)",
       "Bash(npx vite:*)",
       "Bash(timeout 15s npm run dev)",
-      "Bash(.node_modules.binelectron .)"
+      "Bash(.node_modules.binelectron .)",
+      "Bash(npm start)"
     ],
     "deny": []
   }
