@@ -1,0 +1,325 @@
+import { S3Client, PutObjectCommand, ListObjectsV2Command, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3'
+import { createReadStream, promises as fs } from 'fs'
+import { join, basename } from 'path'
+import { app } from 'electron'
+
+export interface R2Config {
+  accountId: string
+  accessKeyId: string
+  secretAccessKey: string
+  bucketName: string
+  endpoint?: string
+  region?: string
+}
+
+export interface BackupUploadResult {
+  success: boolean
+  url?: string
+  key?: string
+  error?: string
+  uploadedAt: string
+}
+
+export interface BackupListItem {
+  key: string
+  size: number
+  lastModified: Date
+  url: string
+}
+
+class R2BackupService {
+  private s3Client: S3Client | null = null
+  private config: R2Config | null = null
+  private isConfigured = false
+
+  constructor() {
+    this.loadConfiguration()
+  }
+
+  private async loadConfiguration(): Promise<void> {
+    try {
+      const userDataPath = app.getPath('userData')
+      const configPath = join(userDataPath, 'r2-config.json')
+      
+      try {
+        const configData = await fs.readFile(configPath, 'utf8')
+        const config = JSON.parse(configData) as R2Config
+        await this.configure(config)
+      } catch (error) {
+        // Config file doesn't exist or is invalid
+        console.log('R2 configuration not found, service will be disabled until configured')
+      }
+    } catch (error) {
+      console.error('Error loading R2 configuration:', error)
+    }
+  }
+
+  private async saveConfiguration(config: R2Config): Promise<void> {
+    try {
+      const userDataPath = app.getPath('userData')
+      const configPath = join(userDataPath, 'r2-config.json')
+      await fs.writeFile(configPath, JSON.stringify(config, null, 2), 'utf8')
+    } catch (error) {
+      console.error('Error saving R2 configuration:', error)
+      throw error
+    }
+  }
+
+  async configure(config: R2Config): Promise<boolean> {
+    try {
+      // Validate required fields
+      if (!config.accountId || !config.accessKeyId || !config.secretAccessKey || !config.bucketName) {
+        throw new Error('Missing required R2 configuration fields')
+      }
+
+      // Build endpoint URL for Cloudflare R2
+      const endpoint = config.endpoint || `https://${config.accountId}.r2.cloudflarestorage.com`
+      const region = config.region || 'auto'
+
+      // Create S3 client configured for Cloudflare R2
+      this.s3Client = new S3Client({
+        region,
+        endpoint,
+        credentials: {
+          accessKeyId: config.accessKeyId,
+          secretAccessKey: config.secretAccessKey,
+        },
+        forcePathStyle: true, // Required for R2
+      })
+
+      this.config = config
+      this.isConfigured = true
+
+      // Test the connection
+      await this.testConnection()
+      
+      // Save configuration
+      await this.saveConfiguration(config)
+      
+      console.log('R2 backup service configured successfully')
+      return true
+    } catch (error) {
+      console.error('Error configuring R2 backup service:', error)
+      this.s3Client = null
+      this.config = null
+      this.isConfigured = false
+      throw error
+    }
+  }
+
+  async testConnection(): Promise<boolean> {
+    if (!this.s3Client || !this.config) {
+      throw new Error('R2 service not configured')
+    }
+
+    try {
+      // Test by listing objects (with limit to avoid large responses)
+      const command = new ListObjectsV2Command({
+        Bucket: this.config.bucketName,
+        MaxKeys: 1
+      })
+      
+      await this.s3Client.send(command)
+      return true
+    } catch (error) {
+      console.error('R2 connection test failed:', error)
+      throw error
+    }
+  }
+
+  async uploadBackup(filePath: string, customName?: string): Promise<BackupUploadResult> {
+    if (!this.s3Client || !this.config) {
+      return {
+        success: false,
+        error: 'R2 service not configured',
+        uploadedAt: new Date().toISOString()
+      }
+    }
+
+    try {
+      const fileName = customName || basename(filePath)
+      const machineId = await this.getMachineId()
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
+      const key = `backups/${machineId}/${timestamp}-${fileName}`
+
+      // Read file stats
+      const stats = await fs.stat(filePath)
+      
+      // Create read stream
+      const fileStream = createReadStream(filePath)
+
+      // Upload to R2
+      const command = new PutObjectCommand({
+        Bucket: this.config.bucketName,
+        Key: key,
+        Body: fileStream,
+        ContentType: 'application/zip',
+        ContentLength: stats.size,
+        Metadata: {
+          'machine-id': machineId,
+          'original-name': fileName,
+          'upload-timestamp': new Date().toISOString(),
+          'file-size': stats.size.toString()
+        }
+      })
+
+      await this.s3Client.send(command)
+
+      const url = `https://${this.config.bucketName}.${this.config.accountId}.r2.cloudflarestorage.com/${key}`
+
+      return {
+        success: true,
+        url,
+        key,
+        uploadedAt: new Date().toISOString()
+      }
+    } catch (error) {
+      console.error('Error uploading backup to R2:', error)
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error',
+        uploadedAt: new Date().toISOString()
+      }
+    }
+  }
+
+  async listBackups(): Promise<BackupListItem[]> {
+    if (!this.s3Client || !this.config) {
+      throw new Error('R2 service not configured')
+    }
+
+    try {
+      const machineId = await this.getMachineId()
+      const prefix = `backups/${machineId}/`
+
+      const command = new ListObjectsV2Command({
+        Bucket: this.config.bucketName,
+        Prefix: prefix,
+        MaxKeys: 100 // Limit to prevent large responses
+      })
+
+      const response = await this.s3Client.send(command)
+
+      if (!response.Contents) {
+        return []
+      }
+
+      return response.Contents.map(item => ({
+        key: item.Key!,
+        size: item.Size || 0,
+        lastModified: item.LastModified || new Date(),
+        url: `https://${this.config!.bucketName}.${this.config!.accountId}.r2.cloudflarestorage.com/${item.Key}`
+      })).sort((a, b) => b.lastModified.getTime() - a.lastModified.getTime())
+    } catch (error) {
+      console.error('Error listing R2 backups:', error)
+      throw error
+    }
+  }
+
+  async downloadBackup(key: string, destinationPath: string): Promise<boolean> {
+    if (!this.s3Client || !this.config) {
+      throw new Error('R2 service not configured')
+    }
+
+    try {
+      const command = new GetObjectCommand({
+        Bucket: this.config.bucketName,
+        Key: key
+      })
+
+      const response = await this.s3Client.send(command)
+      
+      if (!response.Body) {
+        throw new Error('No data received from R2')
+      }
+
+      // Convert stream to buffer and save
+      const chunks: Uint8Array[] = []
+      const stream = response.Body as any
+
+      for await (const chunk of stream) {
+        chunks.push(chunk)
+      }
+
+      const buffer = Buffer.concat(chunks)
+      await fs.writeFile(destinationPath, buffer)
+
+      return true
+    } catch (error) {
+      console.error('Error downloading backup from R2:', error)
+      throw error
+    }
+  }
+
+  async deleteBackup(key: string): Promise<boolean> {
+    if (!this.s3Client || !this.config) {
+      throw new Error('R2 service not configured')
+    }
+
+    try {
+      const command = new DeleteObjectCommand({
+        Bucket: this.config.bucketName,
+        Key: key
+      })
+
+      await this.s3Client.send(command)
+      return true
+    } catch (error) {
+      console.error('Error deleting backup from R2:', error)
+      throw error
+    }
+  }
+
+  async getConfiguration(): Promise<Partial<R2Config> | null> {
+    if (!this.config) {
+      return null
+    }
+
+    // Return config without sensitive data
+    return {
+      accountId: this.config.accountId,
+      bucketName: this.config.bucketName,
+      endpoint: this.config.endpoint,
+      region: this.config.region
+    }
+  }
+
+  isServiceConfigured(): boolean {
+    return this.isConfigured
+  }
+
+  async clearConfiguration(): Promise<void> {
+    try {
+      const userDataPath = app.getPath('userData')
+      const configPath = join(userDataPath, 'r2-config.json')
+      await fs.unlink(configPath)
+    } catch (error) {
+      // File doesn't exist, that's fine
+    }
+
+    this.s3Client = null
+    this.config = null
+    this.isConfigured = false
+  }
+
+  private async getMachineId(): Promise<string> {
+    // Generate a unique machine ID based on system info
+    const os = require('os')
+    const crypto = require('crypto')
+    
+    const machineInfo = {
+      platform: os.platform(),
+      arch: os.arch(),
+      hostname: os.hostname(),
+      cpus: os.cpus()[0]?.model || 'unknown'
+    }
+
+    return crypto.createHash('md5')
+      .update(JSON.stringify(machineInfo))
+      .digest('hex')
+      .substring(0, 12)
+  }
+}
+
+// Singleton instance
+export const r2BackupService = new R2BackupService()

@@ -274,7 +274,7 @@ export function ShortcutButtons({
         <div key={shortcut.id} className="relative">
           <Button 
           variant="outline" 
-          className={`h-20 flex flex-col gap-2 relative transition-all duration-200 group ${
+          className={`w-full h-20 flex flex-col gap-2 relative transition-all duration-200 group ${
             isDraggable ? 'cursor-grab active:cursor-grabbing' : ''
           } ${
             dragOverIndex === index ? 'border-primary border-2 scale-105 bg-primary/5' : ''
@@ -367,7 +367,7 @@ export function ShortcutButtons({
       {needsConfigButton && (
         <Button 
           variant="outline" 
-          className="h-20 flex flex-col gap-2 border-dashed"
+          className="w-full h-20 flex flex-col gap-2 border-dashed"
           onClick={() => {
             // Navigate to shortcuts config
             if (window.electronAPI?.navigation) {
@@ -384,7 +384,7 @@ export function ShortcutButtons({
       
       {/* Emergency button always at the end */}
       {emergencyButton && (
-        <div className="h-20">
+        <div className="w-full h-20">
           {emergencyButton}
         </div>
       )}

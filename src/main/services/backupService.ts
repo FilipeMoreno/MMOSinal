@@ -3,6 +3,7 @@ import { join } from 'path'
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSync } from 'fs'
 import { database } from '../database/database'
 import { loggingService } from './loggingService'
+import { r2BackupService } from './r2BackupService'
 
 // Use require for JSZip to avoid TypeScript import issues
 const JSZip = require('jszip')
@@ -163,7 +164,7 @@ export class BackupService {
     return fileCount
   }
 
-  async createBackup(): Promise<{ success: boolean; filePath?: string; error?: string }> {
+  async createBackup(): Promise<{ success: boolean; filePath?: string; error?: string; r2Available?: boolean }> {
     try {
       const zip = new JSZip()
       let totalFileCount = 0
@@ -239,7 +240,22 @@ export class BackupService {
       console.log(`Files included: ${totalFileCount}`)
       console.log(`Database size: ${metadata.database_size} bytes`)
 
-      return { success: true, filePath: result.filePath }
+      // Oferecer opção de upload para R2 se configurado
+      let r2UploadResult = null
+      if (r2BackupService.isServiceConfigured()) {
+        try {
+          console.log('R2 is configured, offering upload option...')
+          // O upload será feito pelo frontend se o usuário escolher
+        } catch (error) {
+          console.warn('R2 check failed:', error)
+        }
+      }
+
+      return { 
+        success: true, 
+        filePath: result.filePath,
+        r2Available: r2BackupService.isServiceConfigured()
+      }
     } catch (error) {
       console.error('Error creating backup:', error)
       return { 
@@ -249,7 +265,7 @@ export class BackupService {
     }
   }
 
-  async createAutoBackup(): Promise<{ success: boolean; filePath?: string; error?: string }> {
+  async createAutoBackup(): Promise<{ success: boolean; filePath?: string; error?: string; r2Upload?: any }> {
     try {
       const zip = new JSZip()
       let totalFileCount = 0
@@ -310,7 +326,28 @@ export class BackupService {
       console.log(`Auto backup created: ${filePath}`)
       console.log(`Files included: ${totalFileCount}`)
 
-      return { success: true, filePath }
+      // 8. Upload para R2 se configurado
+      let r2UploadResult = null
+      if (r2BackupService.isServiceConfigured()) {
+        try {
+          console.log('Uploading backup to R2...')
+          r2UploadResult = await r2BackupService.uploadBackup(filePath, fileName)
+          
+          if (r2UploadResult.success) {
+            console.log(`Backup uploaded to R2: ${r2UploadResult.url}`)
+          } else {
+            console.warn(`R2 upload failed: ${r2UploadResult.error}`)
+          }
+        } catch (error) {
+          console.warn('R2 upload failed:', error)
+        }
+      }
+
+      return { 
+        success: true, 
+        filePath,
+        r2Upload: r2UploadResult
+      }
     } catch (error) {
       console.error('Error creating auto backup:', error)
       return { 

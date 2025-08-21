@@ -295,6 +295,19 @@ const electronAPI = {
     exportLogs: (outputPath: string) => ipcRenderer.invoke('logging-export-logs', outputPath),
     getConfig: () => ipcRenderer.invoke('logging-get-config'),
     updateConfig: (config: any) => ipcRenderer.invoke('logging-update-config', config)
+  },
+
+  // R2 Backup operations
+  r2: {
+    configure: (config: any) => ipcRenderer.invoke('r2-configure', config),
+    testConnection: () => ipcRenderer.invoke('r2-test-connection'),
+    uploadBackup: (filePath: string, customName?: string) => ipcRenderer.invoke('r2-upload-backup', filePath, customName),
+    listBackups: () => ipcRenderer.invoke('r2-list-backups'),
+    downloadBackup: (key: string, destinationPath: string) => ipcRenderer.invoke('r2-download-backup', key, destinationPath),
+    deleteBackup: (key: string) => ipcRenderer.invoke('r2-delete-backup', key),
+    getConfiguration: () => ipcRenderer.invoke('r2-get-configuration'),
+    isConfigured: () => ipcRenderer.invoke('r2-is-configured'),
+    clearConfiguration: () => ipcRenderer.invoke('r2-clear-configuration')
   }
 }
 

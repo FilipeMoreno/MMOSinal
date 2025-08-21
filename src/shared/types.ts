@@ -102,3 +102,28 @@ export interface APIResponse<T = any> {
   data?: T
   error?: StandardError
 }
+
+// R2 Backup types
+export interface R2Config {
+  accountId: string
+  accessKeyId: string
+  secretAccessKey: string
+  bucketName: string
+  endpoint?: string
+  region?: string
+}
+
+export interface R2BackupUploadResult {
+  success: boolean
+  url?: string
+  key?: string
+  error?: string
+  uploadedAt: string
+}
+
+export interface R2BackupListItem {
+  key: string
+  size: number
+  lastModified: Date
+  url: string
+}

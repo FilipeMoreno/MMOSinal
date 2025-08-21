@@ -12,6 +12,7 @@ import { LicenseService } from './services/licenseService'
 import { timeService } from './services/timeService'
 import { ErrorLogger, createError, ERROR_CODES } from '../shared/errorCodes'
 import { loggingService } from './services/loggingService'
+import { r2BackupService } from './services/r2BackupService'
 
 // --- MUDANÇA IMPORTANTE (Passo 1) ---
 // Declaramos a variável aqui, mas não a inicializamos ainda.
@@ -1687,4 +1688,93 @@ ipcMain.handle('logging-get-config', () => {
 ipcMain.handle('logging-update-config', (_, config: any) => {
   loggingService.updateConfig(config)
   return { success: true }
+})
+
+// R2 Backup operations
+ipcMain.handle('r2-configure', async (_, config: any) => {
+  try {
+    const success = await r2BackupService.configure(config)
+    return { success }
+  } catch (error) {
+    return { 
+      success: false, 
+      error: error instanceof Error ? error.message : 'Unknown error' 
+    }
+  }
+})
+
+ipcMain.handle('r2-test-connection', async () => {
+  try {
+    const success = await r2BackupService.testConnection()
+    return { success }
+  } catch (error) {
+    return { 
+      success: false, 
+      error: error instanceof Error ? error.message : 'Unknown error' 
+    }
+  }
+})
+
+ipcMain.handle('r2-upload-backup', async (_, filePath: string, customName?: string) => {
+  try {
+    return await r2BackupService.uploadBackup(filePath, customName)
+  } catch (error) {
+    return { 
+      success: false, 
+      error: error instanceof Error ? error.message : 'Unknown error',
+      uploadedAt: new Date().toISOString()
+    }
+  }
+})
+
+ipcMain.handle('r2-list-backups', async () => {
+  try {
+    return await r2BackupService.listBackups()
+  } catch (error) {
+    throw error
+  }
+})
+
+ipcMain.handle('r2-download-backup', async (_, key: string, destinationPath: string) => {
+  try {
+    const success = await r2BackupService.downloadBackup(key, destinationPath)
+    return { success }
+  } catch (error) {
+    return { 
+      success: false, 
+      error: error instanceof Error ? error.message : 'Unknown error' 
+    }
+  }
+})
+
+ipcMain.handle('r2-delete-backup', async (_, key: string) => {
+  try {
+    const success = await r2BackupService.deleteBackup(key)
+    return { success }
+  } catch (error) {
+    return { 
+      success: false, 
+      error: error instanceof Error ? error.message : 'Unknown error' 
+    }
+  }
+})
+
+ipcMain.handle('r2-get-configuration', async () => {
+  return await r2BackupService.getConfiguration()
+})
+
+ipcMain.handle('r2-is-configured', () => {
+  return r2BackupService.isServiceConfigured()
+})
+
+ipcMain.handle('r2-clear-configuration', async () => {
+  try {
+    await r2BackupService.clearConfiguration()
+    return { success: true }
+  } catch (error) {
+    return { 
+      success: false, 
+      error: error instanceof Error ? error.message : 'Unknown error' 
+    }
+  }
 })

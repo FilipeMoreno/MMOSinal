@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { SettingsManager } from '../components/SettingsManager'
 import { Label } from '../components/ui/label'
 import LogViewer from '../components/LogViewer'
+import R2BackupSettings from '../components/R2BackupSettings'
 
 interface SettingsPageProps {
   onThemeChange: () => void
@@ -114,6 +115,11 @@ function SettingsPage({ onThemeChange, currentTheme, onNavigateBack, onShortcuts
               </CardContent>
             )}
           </Card>
+
+          {/* Seção R2 Backup */}
+          <div className="mt-8">
+            <R2BackupSettings />
+          </div>
 
           <Card className="mt-8">
             <CardHeader>
