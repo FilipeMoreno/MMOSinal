@@ -326,20 +326,39 @@ export class BackupService {
       console.log(`Auto backup created: ${filePath}`)
       console.log(`Files included: ${totalFileCount}`)
 
-      // 8. Upload para R2 se configurado
+      // 8. Upload para R2 se licenciado
       let r2UploadResult = null
-      if (r2BackupService.isServiceConfigured()) {
-        try {
-          console.log('Uploading backup to R2...')
-          r2UploadResult = await r2BackupService.uploadBackup(filePath, fileName)
+      try {
+        console.log('Attempting backup upload to cloud...')
+        r2UploadResult = await r2BackupService.uploadBackupIfLicensed(filePath, fileName)
+        
+        if (r2UploadResult.success) {
+          console.log(`✅ Backup uploaded to cloud: ${r2UploadResult.url}`)
           
-          if (r2UploadResult.success) {
-            console.log(`Backup uploaded to R2: ${r2UploadResult.url}`)
-          } else {
-            console.warn(`R2 upload failed: ${r2UploadResult.error}`)
+          // Save cloud backup metadata to database
+          try {
+            const { database } = await import('../database/database')
+            await database.createCloudBackup({
+              cloudKey: r2UploadResult.key!,
+              fileName: fileName,
+              fileSize: zipContent.length,
+              uploadDate: new Date().toISOString(),
+              backupHash: metadata.hash,
+              status: 'uploaded'
+            })
+            console.log('Cloud backup metadata saved to database')
+          } catch (dbError) {
+            console.warn('Failed to save cloud backup metadata:', dbError)
           }
-        } catch (error) {
-          console.warn('R2 upload failed:', error)
+        } else {
+          console.log(`⚠️ Cloud backup skipped: ${r2UploadResult.error}`)
+        }
+      } catch (error) {
+        console.warn('Cloud backup failed:', error)
+        r2UploadResult = {
+          success: false,
+          error: error instanceof Error ? error.message : 'Unknown error',
+          uploadedAt: new Date().toISOString()
         }
       }
 
@@ -869,6 +888,45 @@ export class BackupService {
     }
   }
 
+  private isValidAudioFile(fileName: string, fileContent: Buffer): boolean {
+    const allowedExtensions = ['.mp3', '.wav', '.m4a', '.ogg', '.flac']
+    const ext = fileName.toLowerCase().substring(fileName.lastIndexOf('.'))
+    
+    if (!allowedExtensions.includes(ext)) {
+      return false
+    }
+    
+    // Check file magic numbers (first few bytes)
+    const magicNumbers: Record<string, number[][]> = {
+      '.mp3': [[0x49, 0x44, 0x33], [0xFF, 0xFB], [0xFF, 0xF3], [0xFF, 0xF2]], // ID3, MP3 frames
+      '.wav': [[0x52, 0x49, 0x46, 0x46]], // RIFF
+      '.m4a': [[0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70, 0x4D, 0x34, 0x41]], // ftyp M4A
+      '.ogg': [[0x4F, 0x67, 0x67, 0x53]], // OggS
+      '.flac': [[0x66, 0x4C, 0x61, 0x43]] // fLaC
+    }
+    
+    const expectedMagic = magicNumbers[ext]
+    if (expectedMagic) {
+      return expectedMagic.some(magic => {
+        if (fileContent.length < magic.length) return false
+        return magic.every((byte, index) => fileContent[index] === byte)
+      })
+    }
+    
+    return false
+  }
+  
+  private isValidSQLiteFile(fileContent: Buffer): boolean {
+    // SQLite file magic number: "SQLite format 3\000"
+    const sqliteMagic = [0x53, 0x51, 0x4C, 0x69, 0x74, 0x65, 0x20, 0x66, 0x6F, 0x72, 0x6D, 0x61, 0x74, 0x20, 0x33, 0x00]
+    
+    if (fileContent.length < sqliteMagic.length) {
+      return false
+    }
+    
+    return sqliteMagic.every((byte, index) => fileContent[index] === byte)
+  }
+
   async validateBackup(filePath: string): Promise<{ valid: boolean; metadata?: BackupMetadata; error?: string }> {
     try {
       const zipContent = readFileSync(filePath)
@@ -882,12 +940,74 @@ export class BackupService {
       const metadataContent = await metadataFile.async('string')
       const metadata: BackupMetadata = JSON.parse(metadataContent)
 
-      // Verificações básicas
-      const hasDatabase = zip.file('database/mmosinal.db') !== null
+      // Verificações básicas de estrutura
+      const dbFile = zip.file('database/mmosinal.db')
       const hasSettings = zip.file('settings/app-settings.json') !== null
 
-      if (!hasDatabase || !hasSettings) {
+      if (!dbFile || !hasSettings) {
         return { valid: false, error: 'Backup incompleto: arquivos essenciais ausentes' }
+      }
+
+      // Validação de segurança: verificar conteúdo do banco de dados
+      const dbContent = await dbFile.async('nodebuffer')
+      if (!this.isValidSQLiteFile(dbContent)) {
+        return { valid: false, error: 'Arquivo de banco de dados inválido ou corrompido' }
+      }
+
+      // Validação de segurança: verificar arquivos de música
+      const musicFiles = zip.folder('music')
+      if (musicFiles) {
+        const suspiciousFiles: string[] = []
+        
+        for (const relativePath in musicFiles.files) {
+          const fileObj = musicFiles.files[relativePath]
+          
+          if (!fileObj.dir) {
+            const fileName = relativePath.split('/').pop() || ''
+            const fileContent = await fileObj.async('nodebuffer')
+            
+            // Verificar se é um arquivo de áudio válido
+            if (!this.isValidAudioFile(fileName, fileContent)) {
+              suspiciousFiles.push(fileName)
+            }
+            
+            // Verificar tamanho suspeito (muito pequeno pode ser executável)
+            if (fileContent.length < 1024 && fileName.includes('.')) {
+              suspiciousFiles.push(`${fileName} (tamanho suspeito: ${fileContent.length} bytes)`)
+            }
+            
+            // Verificar nomes suspeitos
+            const suspiciousNames = ['.exe', '.bat', '.cmd', '.ps1', '.sh', '.scr', '.com', '.pif']
+            if (suspiciousNames.some(ext => fileName.toLowerCase().includes(ext))) {
+              suspiciousFiles.push(`${fileName} (extensão potencialmente perigosa)`)
+            }
+          }
+        }
+        
+        if (suspiciousFiles.length > 0) {
+          return { 
+            valid: false, 
+            error: `Arquivos suspeitos encontrados no backup: ${suspiciousFiles.slice(0, 5).join(', ')}${suspiciousFiles.length > 5 ? ` e mais ${suspiciousFiles.length - 5} outros` : ''}` 
+          }
+        }
+      }
+
+      // Verificar caminhos suspeitos no ZIP
+      const allPaths = Object.keys(zip.files)
+      const suspiciousPaths = allPaths.filter(path => 
+        path.includes('..') || // Path traversal
+        path.startsWith('/') || // Absolute paths
+        path.includes('\\') || // Windows paths
+        path.toLowerCase().includes('system') ||
+        path.toLowerCase().includes('windows') ||
+        path.toLowerCase().includes('program')
+      )
+      
+      if (suspiciousPaths.length > 0) {
+        return { 
+          valid: false, 
+          error: `Caminhos suspeitos encontrados no backup: ${suspiciousPaths.slice(0, 3).join(', ')}` 
+        }
       }
 
       return { valid: true, metadata }

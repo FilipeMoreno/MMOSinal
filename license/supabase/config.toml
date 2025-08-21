@@ -1,4 +1,0 @@
-project_id = "uenrhtrgwhkrrqfwgfav"
-
-[functions.verify-license]
-verify_jwt = false

@@ -127,3 +127,43 @@ export interface R2BackupListItem {
   lastModified: Date
   url: string
 }
+
+// License types
+export interface LicenseInfo {
+  id: string
+  userId: string
+  deviceId: string
+  licenseKey: string
+  status: 'active' | 'expired' | 'trial' | 'inactive'
+  expiresAt: string
+  activatedAt: string
+  trialStartedAt?: string
+  trialEndsAt?: string
+  features: string[]
+  lastValidation: string
+  offlineValidUntil: string
+}
+
+export interface LicenseStatus {
+  licensed: boolean
+  isTrialActive: boolean
+  trialDaysLeft: number
+  expiresAt?: string
+  features: string[]
+  status: 'active' | 'expired' | 'trial' | 'inactive'
+  needsActivation: boolean
+}
+
+// Cloud backup types
+export interface CloudBackup {
+  id: string
+  cloudKey: string
+  fileName: string
+  fileSize: number
+  uploadDate: string
+  backupHash: string
+  status: 'uploaded' | 'failed' | 'deleted'
+  errorMessage?: string
+  createdAt: string
+  updatedAt: string
+}

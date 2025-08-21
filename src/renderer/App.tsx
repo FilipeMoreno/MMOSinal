@@ -1,5 +1,5 @@
 import React from 'react'
-import { Clock, Bell, Activity, Music, Calendar, AlertTriangle } from 'lucide-react'
+import { Clock, Bell, Activity, Music, Calendar, AlertTriangle, AlertCircle } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
 import { Button } from './components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs'
@@ -29,6 +29,10 @@ import BackupPage from './pages/BackupPage'
 import ShortcutConfigPage from './pages/ShortcutConfigPage'
 import AboutPage from './pages/AboutPage'
 import SetupPage from './pages/SetupPage'
+import LicenseDetailsPage from './pages/LicenseDetailsPage'
+import { LicenseActivationDialog } from './components/LicenseActivationDialog'
+import { LicenseStatus } from '../shared/types'
+import { Badge } from './components/ui/badge'
 
 function AppContent() {
   // Initialize renderer-side audio handler (now using Web Audio API)
@@ -104,6 +108,9 @@ function AppContent() {
 
   const [needsSetup, setNeedsSetup] = React.useState(true) // Assume setup is needed until checked
   const [isLicensed, setIsLicensed] = React.useState<boolean>(false)
+  const [licenseStatus, setLicenseStatus] = React.useState<LicenseStatus | null>(null)
+  const [showLicenseDialog, setShowLicenseDialog] = React.useState(false)
+  const [licenseError, setLicenseError] = React.useState<string>('')
 
   // Check for first run and license status
   React.useEffect(() => {
@@ -115,7 +122,13 @@ function AppContent() {
 
         if (!isFirstRun) {
           const status = await window.electronAPI.license.getStatus()
+          setLicenseStatus(status)
           setIsLicensed(status.licensed)
+          
+          // Show license dialog if not licensed and no active trial
+          if (!status.licensed && !status.isTrialActive && status.needsActivation) {
+            setShowLicenseDialog(true)
+          }
         }
       } catch (error) {
         console.error('Error checking app status:', error)
@@ -124,6 +137,36 @@ function AppContent() {
     }
     checkAppStatus()
   }, [])
+
+  // Monitor license status periodically
+  React.useEffect(() => {
+    if (needsSetup) return
+
+    const checkLicenseStatus = async () => {
+      try {
+        if (window.electronAPI?.license) {
+          const status = await window.electronAPI.license.getStatus()
+          
+          // Only update if status changed
+          if (JSON.stringify(status) !== JSON.stringify(licenseStatus)) {
+            setLicenseStatus(status)
+            setIsLicensed(status.licensed)
+            
+            // Show dialog if license expired or trial ended
+            if (!status.licensed && !status.isTrialActive && !showLicenseDialog) {
+              setShowLicenseDialog(true)
+            }
+          }
+        }
+      } catch (error) {
+        console.warn('Error checking license status:', error)
+      }
+    }
+
+    // Check every 5 minutes
+    const interval = setInterval(checkLicenseStatus, 5 * 60 * 1000)
+    return () => clearInterval(interval)
+  }, [needsSetup, licenseStatus, showLicenseDialog])
 
   // Atualiza informações do próximo sinal
   React.useEffect(() => {
@@ -598,10 +641,17 @@ Esta versão representa um sistema de atualização completamente refeito e prof
     // Check license status after setup
     try {
       const status = await window.electronAPI.license.getStatus()
+      setLicenseStatus(status)
       setIsLicensed(status.licensed)
+      
+      // Show license dialog if not licensed and no active trial
+      if (!status.licensed && !status.isTrialActive && status.needsActivation) {
+        setShowLicenseDialog(true)
+      }
     } catch (error) {
       console.error('Error checking license:', error)
       setIsLicensed(false)
+      setShowLicenseDialog(true) // Show dialog on error to allow license activation
     }
   }
 
@@ -612,11 +662,88 @@ Esta versão representa um sistema de atualização completamente refeito e prof
     setCurrentPage('backup') // Go to backup page
   }
 
+  const handleStartTrial = async () => {
+    try {
+      setLicenseError('')
+      
+      if (window.electronAPI?.license) {
+        const result = await window.electronAPI.license.startTrial()
+        
+        if (result.success) {
+          const status = await window.electronAPI.license.getStatus()
+          setLicenseStatus(status)
+          setIsLicensed(status.licensed)
+          setShowLicenseDialog(false)
+        } else {
+          setLicenseError(result.error || 'Erro ao iniciar trial')
+        }
+      }
+    } catch (error) {
+      setLicenseError('Erro ao iniciar período de avaliação')
+      console.error('Error starting trial:', error)
+    }
+  }
+
+  const handleActivateLicense = async () => {
+    try {
+      setLicenseError('')
+      
+      if (window.electronAPI?.license) {
+        const result = await window.electronAPI.license.openActivationFlow()
+        
+        if (result.success) {
+          // Poll for license status changes
+          const pollStatus = async () => {
+            for (let i = 0; i < 30; i++) { // Poll for 30 seconds
+              await new Promise(resolve => setTimeout(resolve, 1000))
+              
+              try {
+                const status = await window.electronAPI.license.getStatus()
+                if (status.licensed || status.isTrialActive) {
+                  setLicenseStatus(status)
+                  setIsLicensed(status.licensed)
+                  setShowLicenseDialog(false)
+                  return
+                }
+              } catch (error) {
+                console.warn('Error polling license status:', error)
+              }
+            }
+          }
+          
+          pollStatus()
+        } else {
+          setLicenseError(result.error || 'Erro ao abrir fluxo de ativação')
+        }
+      }
+    } catch (error) {
+      setLicenseError('Erro ao ativar licença')
+      console.error('Error activating license:', error)
+    }
+  }
+
   if (needsSetup) {
     return <SetupPage onStart={handleStart} onRestore={handleRestore} />
   }
 
-  // License check is now handled in settings page
+  // Show license restriction warning for non-licensed users
+  const showLicenseWarning = licenseStatus && !licenseStatus.licensed && !licenseStatus.isTrialActive
+
+  // Block certain features if not licensed
+  const isFeatureBlocked = (feature: string): boolean => {
+    if (!licenseStatus) return false
+    
+    // Allow basic features during trial
+    if (licenseStatus.isTrialActive) return false
+    
+    // Block premium features if not licensed
+    if (!licenseStatus.licensed) {
+      const blockedFeatures = ['backup', 'cloud-sync', 'advanced-scheduling']
+      return blockedFeatures.includes(feature)
+    }
+    
+    return false
+  }
 
   if (currentPage === 'settings') {
     return (
@@ -684,10 +811,39 @@ Esta versão representa um sistema de atualização completamente refeito e prof
       <div className="container mx-auto p-6">
         <header className="mb-8 flex items-center justify-between">
           <div>
-            <h1 className="text-4xl font-bold text-primary">MMOSinal</h1>
+            <div className="flex items-center gap-3">
+              <h1 className="text-4xl font-bold text-primary">MMOSinal</h1>
+              {licenseStatus && (
+                <div className="flex flex-col">
+                  {licenseStatus.isTrialActive ? (
+                    <Badge variant="secondary" className="text-xs">
+                      Trial - {licenseStatus.trialDaysLeft}d restantes
+                    </Badge>
+                  ) : licenseStatus.licensed ? (
+                    <Badge variant="default" className="text-xs">
+                      Licenciado
+                    </Badge>
+                  ) : (
+                    <Badge variant="destructive" className="text-xs">
+                      Não Licenciado
+                    </Badge>
+                  )}
+                </div>
+              )}
+            </div>
             <p className="text-muted-foreground mt-2">Sistema de Sinal Escolar</p>
           </div>
           <div className="flex gap-2">
+            {showLicenseWarning && (
+              <Button 
+                variant="outline" 
+                className="border-orange-300 text-orange-700 hover:bg-orange-50"
+                onClick={() => setShowLicenseDialog(true)}
+              >
+                <AlertCircle className="mr-2 h-4 w-4" />
+                Ativar Licença
+              </Button>
+            )}
             <Button variant="outline" onClick={toggleTheme}>
               {theme === 'light' ? '🌙' : '☀️'} {theme === 'light' ? 'Escuro' : 'Claro'}
             </Button>
@@ -1058,6 +1214,16 @@ Esta versão representa um sistema de atualização completamente refeito e prof
             onViewReleaseNotes={handleViewReleaseNotes}
           />
         )}
+
+        {/* License Activation Dialog */}
+        <LicenseActivationDialog
+          open={showLicenseDialog}
+          onClose={() => setShowLicenseDialog(false)}
+          licenseStatus={licenseStatus}
+          onStartTrial={handleStartTrial}
+          onActivateLicense={handleActivateLicense}
+          error={licenseError}
+        />
 
         {/* Toast Notifications */}
         <Toaster />

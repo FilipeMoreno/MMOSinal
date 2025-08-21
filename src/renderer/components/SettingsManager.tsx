@@ -12,6 +12,9 @@ import { useSyncedTime } from '../hooks/useSyncedTime'
 import { BackupManager } from './BackupManager'
 import { ShortcutsConfig } from './ShortcutsConfig'
 import LogViewer from './LogViewer'
+import { LicenseSettingsCard } from './LicenseSettingsCard'
+import { LicenseTamperingAlert } from './LicenseTamperingAlert'
+import { LicenseActivationDialog } from './LicenseActivationDialog'
 
 interface SettingsManagerProps {
   onThemeChange?: () => void
@@ -42,6 +45,23 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light', onShort
     lastBackup: null as Date | null,
     uptime: 0
   })
+  
+  // License-related state
+  const [licenseStatus, setLicenseStatus] = React.useState<any>(null)
+  const [deviceId, setDeviceId] = React.useState('')
+  const [tamperingAlert, setTamperingAlert] = React.useState<{
+    isOpen: boolean
+    details: {
+      eventType: string
+      previousStatus?: string
+      currentStatus?: string
+      timestamp: string
+    }
+  }>({
+    isOpen: false,
+    details: { eventType: '', timestamp: '' }
+  })
+  const [activationDialog, setActivationDialog] = React.useState(false)
 
   const loadSettings = async () => {
     if (!window.electronAPI?.database) return
@@ -445,11 +465,83 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light', onShort
     }
   }
 
+  const loadLicenseStatus = async () => {
+    try {
+      if (window.electronAPI?.license) {
+        const status = await window.electronAPI.license.getStatus()
+        setLicenseStatus(status)
+        
+        const deviceIdResult = await window.electronAPI.license.getDeviceId()
+        setDeviceId(deviceIdResult)
+      }
+    } catch (error) {
+      console.error('Error loading license status:', error)
+    }
+  }
+
+  const handleOpenActivation = async () => {
+    try {
+      await window.electronAPI?.license?.openActivationFlow()
+    } catch (error) {
+      console.error('Error opening activation flow:', error)
+      toast({
+        title: "Erro",
+        description: "Não foi possível abrir o fluxo de ativação",
+        variant: "destructive",
+      })
+    }
+  }
+
+  const handleDeactivateLicense = async () => {
+    const confirmed = await confirm({
+      title: "Desativar Licença",
+      message: "Tem certeza que deseja desativar a licença?",
+      confirmText: "Desativar",
+      variant: "destructive"
+    })
+
+    if (confirmed) {
+      try {
+        await window.electronAPI?.license?.deactivate()
+        await loadLicenseStatus()
+        toast({
+          title: "Licença Desativada",
+          description: "A licença foi desativada com sucesso",
+          variant: "success",
+        })
+      } catch (error) {
+        console.error('Error deactivating license:', error)
+        toast({
+          title: "Erro",
+          description: "Não foi possível desativar a licença",
+          variant: "destructive",
+        })
+      }
+    }
+  }
+
   React.useEffect(() => {
     loadSettings()
     loadScheduleCount()
     loadAppVersion()
     loadSystemInfo()
+    loadLicenseStatus()
+  }, [])
+
+  // License tampering event listener
+  React.useEffect(() => {
+    if (window.electronAPI?.license?.onTampering) {
+      const unsubscribe = window.electronAPI.license.onTampering((data) => {
+        setTamperingAlert({
+          isOpen: true,
+          details: data
+        })
+        // Reload license status after tampering
+        loadLicenseStatus()
+      })
+
+      return unsubscribe
+    }
   }, [])
 
   return (
@@ -709,6 +801,12 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light', onShort
       </TabsContent>
 
       <TabsContent value="license">
+        <LicenseSettingsCard
+          licenseStatus={licenseStatus}
+          deviceId={deviceId}
+          onOpenActivation={handleOpenActivation}
+          onDeactivateLicense={handleDeactivateLicense}
+        />
       </TabsContent>
       <TabsContent value="logs">
         <LogViewer />
@@ -887,6 +985,27 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light', onShort
       </div>
 
       </TabsContent>
+
+      {/* License Tampering Alert */}
+      <LicenseTamperingAlert
+        isOpen={tamperingAlert.isOpen}
+        onClose={() => setTamperingAlert(prev => ({ ...prev, isOpen: false }))}
+        details={tamperingAlert.details}
+      />
+
+      {/* License Activation Dialog */}
+      <LicenseActivationDialog
+        isOpen={activationDialog}
+        onClose={() => setActivationDialog(false)}
+        onTrialStarted={() => {
+          setActivationDialog(false)
+          loadLicenseStatus()
+        }}
+        onLicenseActivated={() => {
+          setActivationDialog(false)
+          loadLicenseStatus()
+        }}
+      />
     </Tabs>
   )
 }

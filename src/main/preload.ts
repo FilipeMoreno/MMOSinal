@@ -120,24 +120,6 @@ const electronAPI = {
     export: (fileName: string) => ipcRenderer.invoke('backup-export', fileName)
   },
 
-  // License operations
-  license: {
-    validate: (key: string) => ipcRenderer.invoke('license-validate', key),
-    activate: (key: string, customerInfo?: { name: string; email: string; company?: string }) => 
-      ipcRenderer.invoke('license-activate', key, customerInfo),
-    deactivate: () => ipcRenderer.invoke('license-deactivate'),
-    getStatus: () => ipcRenderer.invoke('license-get-status'),
-    getInfo: () => ipcRenderer.invoke('license-get-info'),
-    getTrialInfo: () => ipcRenderer.invoke('license-get-trial-info'),
-    hasFeature: (feature: string) => ipcRenderer.invoke('license-has-feature', feature),
-    generateReport: () => ipcRenderer.invoke('license-generate-report')
-  },
-
-  // Enhanced license operations
-  licenseCheckFeatureAccess: (feature: string) => ipcRenderer.invoke('license-check-feature-access', feature),
-  licenseGetRestrictions: () => ipcRenderer.invoke('license-get-restrictions'),
-  licenseIsAdvancedFeaturesAvailable: () => ipcRenderer.invoke('license-is-advanced-features-available'),
-
   // Time operations
   time: {
     getCurrentTime: () => ipcRenderer.invoke('time-get-current'),
@@ -308,6 +290,33 @@ const electronAPI = {
     getConfiguration: () => ipcRenderer.invoke('r2-get-configuration'),
     isConfigured: () => ipcRenderer.invoke('r2-is-configured'),
     clearConfiguration: () => ipcRenderer.invoke('r2-clear-configuration')
+  },
+
+  // License operations
+  license: {
+    getStatus: () => ipcRenderer.invoke('license-get-status'),
+    startTrial: () => ipcRenderer.invoke('license-start-trial'),
+    openActivationFlow: () => ipcRenderer.invoke('license-open-activation-flow'),
+    activate: (activationToken: string) => ipcRenderer.invoke('license-activate', activationToken),
+    validateLicense: () => ipcRenderer.invoke('license-validate'),
+    deactivate: () => ipcRenderer.invoke('license-deactivate'),
+    getDeviceId: () => ipcRenderer.invoke('license-get-device-id'),
+    getR2Config: () => ipcRenderer.invoke('license-get-r2-config'),
+    
+    // Event listeners for license tampering
+    onTampering: (callback: (data: { eventType: string; previousStatus?: string; currentStatus?: string; timestamp: string }) => void) => {
+      const handler = (_: any, data: { eventType: string; previousStatus?: string; currentStatus?: string; timestamp: string }) => callback(data)
+      ipcRenderer.on('license-tampering-detected', handler)
+      return () => ipcRenderer.removeListener('license-tampering-detected', handler)
+    }
+  },
+
+  // Cloud backup operations
+  cloudBackup: {
+    list: () => ipcRenderer.invoke('cloud-backup-list'),
+    delete: (cloudKey: string) => ipcRenderer.invoke('cloud-backup-delete', cloudKey),
+    download: (cloudKey: string, destinationPath: string) => ipcRenderer.invoke('cloud-backup-download', cloudKey, destinationPath),
+    sync: () => ipcRenderer.invoke('cloud-backup-sync')
   }
 }
 

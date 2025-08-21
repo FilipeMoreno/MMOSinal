@@ -38,6 +38,21 @@ class R2BackupService {
 
   private async loadConfiguration(): Promise<void> {
     try {
+      // First try to load from license service (automatic configuration)
+      try {
+        const { licenseService } = await import('./licenseService')
+        const licenseConfig = await licenseService.getR2BackupConfig()
+        
+        if (licenseConfig) {
+          await this.configure(licenseConfig)
+          console.log('R2 configured automatically from license service')
+          return
+        }
+      } catch (error) {
+        console.log('No automatic R2 configuration available from license service')
+      }
+
+      // Fallback to manual configuration file (for backwards compatibility)
       const userDataPath = app.getPath('userData')
       const configPath = join(userDataPath, 'r2-config.json')
       
@@ -45,9 +60,10 @@ class R2BackupService {
         const configData = await fs.readFile(configPath, 'utf8')
         const config = JSON.parse(configData) as R2Config
         await this.configure(config)
+        console.log('R2 configured from manual configuration file')
       } catch (error) {
         // Config file doesn't exist or is invalid
-        console.log('R2 configuration not found, service will be disabled until configured')
+        console.log('R2 configuration not found, service will be disabled until licensed')
       }
     } catch (error) {
       console.error('Error loading R2 configuration:', error)
@@ -138,9 +154,9 @@ class R2BackupService {
 
     try {
       const fileName = customName || basename(filePath)
-      const machineId = await this.getMachineId()
+      const userId = await this.getUserId()
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
-      const key = `backups/${machineId}/${timestamp}-${fileName}`
+      const key = `backups/${userId}/${timestamp}-${fileName}`
 
       // Read file stats
       const stats = await fs.stat(filePath)
@@ -156,7 +172,8 @@ class R2BackupService {
         ContentType: 'application/zip',
         ContentLength: stats.size,
         Metadata: {
-          'machine-id': machineId,
+          'user-id': userId,
+          'machine-id': await this.getMachineId(),
           'original-name': fileName,
           'upload-timestamp': new Date().toISOString(),
           'file-size': stats.size.toString()
@@ -189,8 +206,8 @@ class R2BackupService {
     }
 
     try {
-      const machineId = await this.getMachineId()
-      const prefix = `backups/${machineId}/`
+      const userId = await this.getUserId()
+      const prefix = `backups/${userId}/`
 
       const command = new ListObjectsV2Command({
         Bucket: this.config.bucketName,
@@ -302,6 +319,23 @@ class R2BackupService {
     this.isConfigured = false
   }
 
+  private async getUserId(): Promise<string> {
+    try {
+      const { licenseService } = await import('./licenseService')
+      const status = licenseService.getStatus()
+      
+      if (status.licensed || status.isTrialActive) {
+        // Use device ID for user identification (unique per device)
+        return licenseService.getDeviceId()
+      }
+    } catch (error) {
+      console.warn('Could not get user ID from license service:', error)
+    }
+
+    // Fallback to machine ID for unlicensed users
+    return await this.getMachineId()
+  }
+
   private async getMachineId(): Promise<string> {
     // Generate a unique machine ID based on system info
     const os = require('os')
@@ -318,6 +352,60 @@ class R2BackupService {
       .update(JSON.stringify(machineInfo))
       .digest('hex')
       .substring(0, 12)
+  }
+
+  async configureFromLicense(): Promise<boolean> {
+    try {
+      const { licenseService } = await import('./licenseService')
+      const r2Config = await licenseService.getR2BackupConfig()
+      
+      if (r2Config) {
+        await this.configure(r2Config)
+        console.log('R2 backup service configured automatically from license')
+        return true
+      }
+      
+      return false
+    } catch (error) {
+      console.error('Error configuring R2 from license:', error)
+      return false
+    }
+  }
+
+  async uploadBackupIfLicensed(filePath: string, customName?: string): Promise<BackupUploadResult> {
+    try {
+      const { licenseService } = await import('./licenseService')
+      const status = licenseService.getStatus()
+      
+      // Only upload if licensed or in trial
+      if (!status.licensed && !status.isTrialActive) {
+        return {
+          success: false,
+          error: 'Backup na nuvem requer licença ativa',
+          uploadedAt: new Date().toISOString()
+        }
+      }
+
+      // Try to configure if not already configured
+      if (!this.isConfigured) {
+        const configured = await this.configureFromLicense()
+        if (!configured) {
+          return {
+            success: false,
+            error: 'Não foi possível configurar backup na nuvem',
+            uploadedAt: new Date().toISOString()
+          }
+        }
+      }
+
+      return await this.uploadBackup(filePath, customName)
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Erro desconhecido',
+        uploadedAt: new Date().toISOString()
+      }
+    }
   }
 }
 

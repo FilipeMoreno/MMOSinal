@@ -8,7 +8,9 @@ import { Badge } from '../components/ui/badge'
 import { ScrollArea } from '../components/ui/scroll-area'
 import { BackupConfirmDialog } from '../components/BackupConfirmDialog'
 import { BackupRestoreDialog } from '../components/BackupRestoreDialog'
+import { CloudBackupManager } from '../components/CloudBackupManager'
 import { useToast } from '../hooks/useToast'
+import { LicenseStatus } from '../../shared/types'
 
 interface BackupPageProps {
   onNavigateBack: () => void
@@ -38,6 +40,7 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
   const [backupInterval, setBackupInterval] = React.useState('24')
   const [backupList, setBackupList] = React.useState<BackupItem[]>([])
   const [loading, setLoading] = React.useState(false)
+  const [licenseStatus, setLicenseStatus] = React.useState<LicenseStatus | null>(null)
   const [confirmDialog, setConfirmDialog] = React.useState<{
     open: boolean
     type: 'restore' | 'delete' | 'cleanup'
@@ -65,7 +68,19 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
   React.useEffect(() => {
     loadSettings()
     loadBackupList()
+    loadLicenseStatus()
   }, [])
+
+  const loadLicenseStatus = async () => {
+    try {
+      if (window.electronAPI?.license) {
+        const status = await window.electronAPI.license.getStatus()
+        setLicenseStatus(status)
+      }
+    } catch (error) {
+      console.error('Error loading license status:', error)
+    }
+  }
 
   const loadSettings = async () => {
     if (!window.electronAPI?.database) return
@@ -588,6 +603,11 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
               </ScrollArea>
             </CardContent>
           </Card>
+
+          {/* Cloud Backup Manager */}
+          <CloudBackupManager 
+            isLicensed={licenseStatus?.licensed || licenseStatus?.isTrialActive || false}
+          />
         </main>
 
         <BackupConfirmDialog

@@ -1,17 +1,14 @@
-import React, { useState, useEffect } from 'react'
-import { 
-  Download, 
-  Upload, 
-  Trash2, 
-  File, 
-  Clock, 
-  CheckCircle, 
-  AlertCircle,
-  RefreshCw,
+import { useState, useEffect } from 'react'
+import {
+  Download,
+  Upload,
+  Trash2,
+  File,
+  Clock,
+  CheckCircle, RefreshCw,
   HardDrive,
   Settings2,
-  Play,
-  Square
+  Play
 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Button } from './ui/button'

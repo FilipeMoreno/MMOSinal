@@ -12,6 +12,7 @@ import { timeService } from './services/timeService'
 import { ErrorLogger, createError, ERROR_CODES } from '../shared/errorCodes'
 import { loggingService } from './services/loggingService'
 import { r2BackupService } from './services/r2BackupService'
+import { licenseService } from './services/licenseService'
 
 
 
@@ -527,6 +528,14 @@ if (!gotTheLock) {
     console.error('Failed to initialize scheduler:', error)
   }
 
+  // Initialize license service
+  try {
+    await licenseService.initialize()
+    console.log('License service initialized successfully')
+  } catch (error) {
+    console.error('Failed to initialize license service:', error)
+  }
+
   createWindow()
   
   // Create custom menu
@@ -612,7 +621,8 @@ app.on('before-quit', async (event) => {
     backupService.stopAutoBackup()
     timeService.cleanup()
     
-    // 3. Cleanup license service (removed)
+    // 3. Cleanup license service
+    licenseService.cleanup()
     
     // 4. Close database connection rapidamente
     database.close()
@@ -1020,6 +1030,62 @@ ipcMain.handle('fs-list-files-in-folder', async (_, folder: string) => {
   }
 })
 
+// Função para validar se é um arquivo de áudio legítimo
+const isValidAudioFile = (filePath: string, fileName: string): { valid: boolean; error?: string } => {
+  try {
+    const allowedExtensions = ['.mp3', '.wav', '.m4a', '.ogg', '.flac']
+    const ext = fileName.toLowerCase().substring(fileName.lastIndexOf('.'))
+    
+    // Verificar extensão
+    if (!allowedExtensions.includes(ext)) {
+      return { valid: false, error: `Extensão não permitida: ${ext}` }
+    }
+    
+    // Verificar tamanho do arquivo (muito pequeno pode ser suspeito)
+    const stats = statSync(filePath)
+    if (stats.size < 1024) { // Menos de 1KB é suspeito para áudio
+      return { valid: false, error: `Arquivo muito pequeno (${stats.size} bytes) - pode não ser um arquivo de áudio válido` }
+    }
+    
+    if (stats.size > 500 * 1024 * 1024) { // Maior que 500MB é suspeito
+      return { valid: false, error: `Arquivo muito grande (${Math.round(stats.size / (1024 * 1024))}MB) - limite máximo: 500MB` }
+    }
+    
+    // Verificar magic numbers do arquivo
+    const buffer = Buffer.alloc(16)
+    const fd = require('fs').openSync(filePath, 'r')
+    try {
+      require('fs').readSync(fd, buffer, 0, 16, 0)
+    } finally {
+      require('fs').closeSync(fd)
+    }
+    
+    const magicNumbers: Record<string, number[][]> = {
+      '.mp3': [[0x49, 0x44, 0x33], [0xFF, 0xFB], [0xFF, 0xF3], [0xFF, 0xF2]], // ID3, MP3 frames
+      '.wav': [[0x52, 0x49, 0x46, 0x46]], // RIFF
+      '.m4a': [[0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70]], // M4A signature
+      '.ogg': [[0x4F, 0x67, 0x67, 0x53]], // OggS
+      '.flac': [[0x66, 0x4C, 0x61, 0x43]] // fLaC
+    }
+    
+    const expectedMagic = magicNumbers[ext]
+    if (expectedMagic) {
+      const isValidMagic = expectedMagic.some(magic => {
+        if (buffer.length < magic.length) return false
+        return magic.every((byte, index) => buffer[index] === byte)
+      })
+      
+      if (!isValidMagic) {
+        return { valid: false, error: `Arquivo não parece ser um ${ext.toUpperCase()} válido (magic number incorreto)` }
+      }
+    }
+    
+    return { valid: true }
+  } catch (error) {
+    return { valid: false, error: `Erro ao validar arquivo: ${error instanceof Error ? error.message : 'erro desconhecido'}` }
+  }
+}
+
 // Função para sanitizar nome de arquivo
 const sanitizeFileName = (fileName: string): string => {
   // Remove caracteres especiais e substitui por underscore
@@ -1063,6 +1129,14 @@ ipcMain.handle('fs-upload-music-files', async (_, folder: string) => {
   for (const filePath of result.filePaths) {
     try {
       const originalFileName = filePath.split(/[\\/]/).pop()!
+      
+      // VALIDAÇÃO DE SEGURANÇA: Verificar se é um arquivo de áudio válido
+      const validation = isValidAudioFile(filePath, originalFileName)
+      if (!validation.valid) {
+        console.warn(`Arquivo rejeitado: ${originalFileName} - ${validation.error}`)
+        continue // Pula este arquivo
+      }
+      
       const sanitizedFileName = sanitizeFileName(originalFileName)
       const destinationPath = join(folderPath, sanitizedFileName)
       
@@ -1609,6 +1683,180 @@ ipcMain.handle('r2-clear-configuration', async () => {
     return { 
       success: false, 
       error: error instanceof Error ? error.message : 'Unknown error' 
+    }
+  }
+})
+
+// Cloud backup operations
+ipcMain.handle('cloud-backup-list', () => {
+  try {
+    return database.getAllCloudBackups()
+  } catch (error) {
+    console.error('Error getting cloud backups:', error)
+    return []
+  }
+})
+
+ipcMain.handle('cloud-backup-delete', async (_, cloudKey: string) => {
+  try {
+    // Delete from R2
+    const r2Result = await r2BackupService.deleteBackup(cloudKey)
+    
+    // Update database record
+    if (r2Result) {
+      database.updateCloudBackupStatus(cloudKey, 'deleted')
+    }
+    
+    return { success: r2Result }
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error'
+    }
+  }
+})
+
+ipcMain.handle('cloud-backup-download', async (_, cloudKey: string, destinationPath: string) => {
+  try {
+    const success = await r2BackupService.downloadBackup(cloudKey, destinationPath)
+    return { success }
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error'
+    }
+  }
+})
+
+ipcMain.handle('cloud-backup-sync', async () => {
+  try {
+    // Sync local database with R2 cloud backups
+    const cloudBackups = await r2BackupService.listBackups()
+    const localBackups = database.getAllCloudBackups()
+    
+    // Find backups that exist in cloud but not in local database
+    for (const cloudBackup of cloudBackups) {
+      const localBackup = localBackups.find(lb => lb.cloud_key === cloudBackup.key)
+      
+      if (!localBackup) {
+        // Add missing cloud backup to local database
+        database.createCloudBackup({
+          cloudKey: cloudBackup.key,
+          fileName: cloudBackup.key.split('/').pop() || cloudBackup.key,
+          fileSize: cloudBackup.size,
+          uploadDate: cloudBackup.lastModified.toISOString(),
+          backupHash: 'unknown',
+          status: 'uploaded'
+        })
+      }
+    }
+    
+    // Mark local backups as deleted if they don't exist in cloud
+    for (const localBackup of localBackups) {
+      const cloudBackup = cloudBackups.find(cb => cb.key === localBackup.cloud_key)
+      
+      if (!cloudBackup && localBackup.status === 'uploaded') {
+        database.updateCloudBackupStatus(localBackup.cloud_key, 'deleted', 'File not found in cloud')
+      }
+    }
+    
+    return { success: true }
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error'
+    }
+  }
+})
+
+// License operations
+ipcMain.handle('license-get-status', () => {
+  return licenseService.getStatus()
+})
+
+ipcMain.handle('license-start-trial', async () => {
+  return await licenseService.startTrial()
+})
+
+ipcMain.handle('license-open-activation-flow', async () => {
+  try {
+    await licenseService.openActivationFlow()
+    return { success: true }
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error'
+    }
+  }
+})
+
+ipcMain.handle('license-activate', async (_, activationToken: string) => {
+  try {
+    const result = await licenseService.activateLicense(activationToken)
+    
+    // If license activated successfully and we got R2 config, configure R2 service
+    if (result.success && result.r2Config) {
+      try {
+        await r2BackupService.configure(result.r2Config)
+        console.log('R2 backup service configured automatically after license activation')
+      } catch (error) {
+        console.warn('Failed to configure R2 after license activation:', error)
+      }
+    }
+    
+    return result
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error'
+    }
+  }
+})
+
+ipcMain.handle('license-validate', async () => {
+  try {
+    const isValid = await licenseService.validateLicense()
+    return { success: true, isValid }
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error'
+    }
+  }
+})
+
+ipcMain.handle('license-deactivate', async () => {
+  try {
+    await licenseService.deactivateLicense()
+    
+    // Clear R2 configuration when license is deactivated
+    try {
+      await r2BackupService.clearConfiguration()
+    } catch (error) {
+      console.warn('Failed to clear R2 config after license deactivation:', error)
+    }
+    
+    return { success: true }
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error'
+    }
+  }
+})
+
+ipcMain.handle('license-get-device-id', () => {
+  return licenseService.getDeviceId()
+})
+
+ipcMain.handle('license-get-r2-config', async () => {
+  try {
+    const config = await licenseService.getR2BackupConfig()
+    return { success: true, config }
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error'
     }
   }
 })

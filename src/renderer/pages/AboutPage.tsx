@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect } from 'react'
 import { ArrowLeft, Download, RefreshCw, CheckCircle, AlertCircle, Loader, Info, Github } from 'lucide-react'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
@@ -10,12 +10,6 @@ interface UpdateInfo {
   releaseDate?: string
   releaseName?: string
   releaseNotes?: string
-}
-
-interface UpdateStatus {
-  isUpdateAvailable: boolean
-  isUpdateDownloaded: boolean
-  currentVersion: string
 }
 
 interface AboutPageProps {

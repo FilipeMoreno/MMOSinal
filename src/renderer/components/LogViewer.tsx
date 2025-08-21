@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo, useCallback } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Button } from './ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import { Badge } from './ui/badge'
 import { ScrollArea } from './ui/scroll-area'
-import { RefreshCw, Download, Trash2, Settings } from 'lucide-react'
+import { Input } from './ui/input'
+import { RefreshCw, Download, Trash2, Settings, ChevronLeft, ChevronRight, Search } from 'lucide-react'
 
 declare global {
   interface Window {
@@ -30,6 +31,9 @@ export interface LogEntry {
   details?: string
 }
 
+const ITEMS_PER_PAGE = 50
+const VIRTUAL_HEIGHT = 400
+
 const LogViewer: React.FC = () => {
   const [logFiles, setLogFiles] = useState<string[]>([])
   const [selectedFile, setSelectedFile] = useState<string>('current')
@@ -38,6 +42,12 @@ const LogViewer: React.FC = () => {
   const [loading, setLoading] = useState(false)
   const [config, setConfig] = useState<any>({})
   const [showSettings, setShowSettings] = useState(false)
+  
+  // Pagination and filtering state
+  const [currentPage, setCurrentPage] = useState(1)
+  const [searchTerm, setSearchTerm] = useState('')
+  const [levelFilter, setLevelFilter] = useState<string>('all')
+  const [contextFilter, setContextFilter] = useState<string>('all')
 
   const loadLogFiles = async () => {
     try {
@@ -160,6 +170,69 @@ const LogViewer: React.FC = () => {
     }
   }
 
+  // Memoized filtered logs for performance
+  const filteredLogs = useMemo(() => {
+    let filtered = parsedLogs
+
+    // Apply search filter
+    if (searchTerm.trim()) {
+      const searchLower = searchTerm.toLowerCase()
+      filtered = filtered.filter(log => 
+        log.message.toLowerCase().includes(searchLower) ||
+        log.details?.toLowerCase().includes(searchLower) ||
+        log.context?.toLowerCase().includes(searchLower)
+      )
+    }
+
+    // Apply level filter
+    if (levelFilter !== 'all') {
+      filtered = filtered.filter(log => log.level.toLowerCase() === levelFilter)
+    }
+
+    // Apply context filter
+    if (contextFilter !== 'all') {
+      filtered = filtered.filter(log => log.context === contextFilter)
+    }
+
+    return filtered
+  }, [parsedLogs, searchTerm, levelFilter, contextFilter])
+
+  // Memoized paginated logs
+  const paginatedLogs = useMemo(() => {
+    const startIndex = (currentPage - 1) * ITEMS_PER_PAGE
+    const endIndex = startIndex + ITEMS_PER_PAGE
+    return filteredLogs.slice(startIndex, endIndex)
+  }, [filteredLogs, currentPage])
+
+  // Calculate pagination info
+  const totalPages = Math.ceil(filteredLogs.length / ITEMS_PER_PAGE)
+  const startItem = (currentPage - 1) * ITEMS_PER_PAGE + 1
+  const endItem = Math.min(currentPage * ITEMS_PER_PAGE, filteredLogs.length)
+
+  // Get unique levels and contexts for filtering
+  const availableLevels = useMemo(() => {
+    const levels = new Set(parsedLogs.map(log => log.level.toLowerCase()))
+    return Array.from(levels).sort()
+  }, [parsedLogs])
+
+  const availableContexts = useMemo(() => {
+    const contexts = new Set(parsedLogs.map(log => log.context).filter(Boolean))
+    return Array.from(contexts).sort()
+  }, [parsedLogs])
+
+  // Reset page when filters change
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [searchTerm, levelFilter, contextFilter])
+
+  const handlePageChange = useCallback((page: number) => {
+    setCurrentPage(page)
+  }, [])
+
+  const handleSearchChange = useCallback((value: string) => {
+    setSearchTerm(value)
+  }, [])
+
   useEffect(() => {
     loadLogFiles()
     loadConfig()
@@ -174,59 +247,119 @@ const LogViewer: React.FC = () => {
     <div className="space-y-4">
       <Card>
         <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle className="flex items-center gap-2">
-              📋 Visualizador de Logs
-              <Badge variant="outline">{parsedLogs.length} entradas</Badge>
-            </CardTitle>
-            
-            <div className="flex items-center gap-2">
-              <Select value={selectedFile} onValueChange={setSelectedFile}>
-                <SelectTrigger className="w-48">
-                  <SelectValue placeholder="Selecionar arquivo" />
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <CardTitle className="flex items-center gap-2">
+                📋 Visualizador de Logs
+                <Badge variant="outline">{parsedLogs.length} total</Badge>
+                {filteredLogs.length !== parsedLogs.length && (
+                  <Badge variant="secondary">{filteredLogs.length} filtradas</Badge>
+                )}
+              </CardTitle>
+              
+              <div className="flex items-center gap-2">
+                <Select value={selectedFile} onValueChange={setSelectedFile}>
+                  <SelectTrigger className="w-48">
+                    <SelectValue placeholder="Selecionar arquivo" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="current">Log Atual</SelectItem>
+                    <SelectItem value="recent">Últimas 500 Entradas</SelectItem>
+                    {logFiles.map(file => (
+                      <SelectItem key={file} value={file}>{file}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={() => loadLogContent(selectedFile)}
+                  disabled={loading}
+                >
+                  <RefreshCw className="w-4 h-4" />
+                </Button>
+                
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={handleExportLogs}
+                >
+                  <Download className="w-4 h-4" />
+                </Button>
+                
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={handleClearLogs}
+                  className="text-red-600 hover:text-red-700"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </Button>
+                
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={() => setShowSettings(!showSettings)}
+                >
+                  <Settings className="w-4 h-4" />
+                </Button>
+              </div>
+            </div>
+
+            {/* Filter Controls */}
+            <div className="flex items-center gap-4 p-4 bg-muted/50 rounded-lg">
+              <div className="flex items-center gap-2">
+                <Search className="w-4 h-4 text-muted-foreground" />
+                <Input
+                  placeholder="Buscar nos logs..."
+                  value={searchTerm}
+                  onChange={(e) => handleSearchChange(e.target.value)}
+                  className="w-64"
+                />
+              </div>
+              
+              <Select value={levelFilter} onValueChange={setLevelFilter}>
+                <SelectTrigger className="w-32">
+                  <SelectValue placeholder="Nível" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="current">Log Atual</SelectItem>
-                  <SelectItem value="recent">Últimas 500 Entradas</SelectItem>
-                  {logFiles.map(file => (
-                    <SelectItem key={file} value={file}>{file}</SelectItem>
+                  <SelectItem value="all">Todos</SelectItem>
+                  {availableLevels.map(level => (
+                    <SelectItem key={level} value={level}>
+                      {level.toUpperCase()}
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
               
-              <Button 
-                variant="outline" 
-                size="sm" 
-                onClick={() => loadLogContent(selectedFile)}
-                disabled={loading}
-              >
-                <RefreshCw className="w-4 h-4" />
-              </Button>
+              <Select value={contextFilter} onValueChange={setContextFilter}>
+                <SelectTrigger className="w-40">
+                  <SelectValue placeholder="Contexto" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Todos</SelectItem>
+                  {availableContexts.map(context => (
+                    <SelectItem key={context} value={context}>
+                      {context}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               
-              <Button 
-                variant="outline" 
-                size="sm" 
-                onClick={handleExportLogs}
-              >
-                <Download className="w-4 h-4" />
-              </Button>
-              
-              <Button 
-                variant="outline" 
-                size="sm" 
-                onClick={handleClearLogs}
-                className="text-red-600 hover:text-red-700"
-              >
-                <Trash2 className="w-4 h-4" />
-              </Button>
-              
-              <Button 
-                variant="outline" 
-                size="sm" 
-                onClick={() => setShowSettings(!showSettings)}
-              >
-                <Settings className="w-4 h-4" />
-              </Button>
+              {(searchTerm || levelFilter !== 'all' || contextFilter !== 'all') && (
+                <Button 
+                  variant="ghost" 
+                  size="sm" 
+                  onClick={() => {
+                    setSearchTerm('')
+                    setLevelFilter('all')
+                    setContextFilter('all')
+                  }}
+                >
+                  Limpar Filtros
+                </Button>
+              )}
             </div>
           </div>
         </CardHeader>
@@ -248,20 +381,50 @@ const LogViewer: React.FC = () => {
             </Card>
           )}
           
+          {/* Pagination Info */}
+          {filteredLogs.length > 0 && (
+            <div className="flex items-center justify-between text-sm text-muted-foreground mb-4">
+              <div>
+                Mostrando {startItem} a {endItem} de {filteredLogs.length} entradas
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handlePageChange(currentPage - 1)}
+                  disabled={currentPage === 1}
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </Button>
+                <span className="text-xs">
+                  Página {currentPage} de {totalPages}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handlePageChange(currentPage + 1)}
+                  disabled={currentPage === totalPages}
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </Button>
+              </div>
+            </div>
+          )}
+
           <ScrollArea className="h-96 w-full">
             {loading ? (
               <div className="flex items-center justify-center h-32">
                 <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
               </div>
-            ) : parsedLogs.length === 0 ? (
+            ) : filteredLogs.length === 0 ? (
               <div className="text-center py-8 text-gray-500">
-                Nenhum log encontrado
+                {parsedLogs.length === 0 ? 'Nenhum log encontrado' : 'Nenhum log corresponde aos filtros'}
               </div>
             ) : (
               <div className="space-y-2">
-                {parsedLogs.map((entry, index) => (
+                {paginatedLogs.map((entry, index) => (
                   <div 
-                    key={index} 
+                    key={`${currentPage}-${index}`} 
                     className="p-3 rounded-lg border bg-card hover:bg-muted/50 transition-colors"
                   >
                     <div className="flex items-start gap-3">
@@ -281,7 +444,7 @@ const LogViewer: React.FC = () => {
                         </div>
                         
                         {entry.details && (
-                          <div className="text-xs text-muted-foreground mt-1 font-mono">
+                          <div className="text-xs text-muted-foreground mt-1 font-mono break-all">
                             {entry.details}
                           </div>
                         )}
@@ -296,6 +459,63 @@ const LogViewer: React.FC = () => {
               </div>
             )}
           </ScrollArea>
+
+          {/* Bottom Pagination */}
+          {filteredLogs.length > ITEMS_PER_PAGE && (
+            <div className="flex items-center justify-center gap-2 mt-4">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handlePageChange(1)}
+                disabled={currentPage === 1}
+              >
+                Primeira
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handlePageChange(currentPage - 1)}
+                disabled={currentPage === 1}
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </Button>
+              
+              {/* Page numbers */}
+              {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
+                const pageNumber = Math.max(1, Math.min(totalPages - 4, currentPage - 2)) + i
+                if (pageNumber <= totalPages) {
+                  return (
+                    <Button
+                      key={pageNumber}
+                      variant={pageNumber === currentPage ? "default" : "outline"}
+                      size="sm"
+                      onClick={() => handlePageChange(pageNumber)}
+                    >
+                      {pageNumber}
+                    </Button>
+                  )
+                }
+                return null
+              })}
+              
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handlePageChange(currentPage + 1)}
+                disabled={currentPage === totalPages}
+              >
+                <ChevronRight className="w-4 h-4" />
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handlePageChange(totalPages)}
+                disabled={currentPage === totalPages}
+              >
+                Última
+              </Button>
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>

@@ -832,6 +832,161 @@ export class DatabaseManager {
     }
   }
 
+  // Cloud backup operations
+  createCloudBackup(backup: {
+    cloudKey: string
+    fileName: string
+    fileSize: number
+    uploadDate: string
+    backupHash: string
+    status?: 'uploaded' | 'failed' | 'deleted'
+  }): any {
+    try {
+      const stmt = this.db.prepare(`
+        INSERT INTO cloud_backups (id, cloud_key, file_name, file_size, upload_date, backup_hash, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `)
+      
+      const id = uuidv4()
+      const result = stmt.run(
+        id,
+        backup.cloudKey,
+        backup.fileName,
+        backup.fileSize,
+        backup.uploadDate,
+        backup.backupHash,
+        backup.status || 'uploaded'
+      )
+      
+      return { id, ...backup }
+    } catch (error: any) {
+      ErrorLogger.log('DB-CRT-007', { error: error.message }, 'DatabaseManager.createCloudBackup')
+      throw createError('DB-CRT-007', { originalError: error.message }, 'DatabaseManager.createCloudBackup')
+    }
+  }
+
+  getAllCloudBackups(): any[] {
+    try {
+      const stmt = this.db.prepare('SELECT * FROM cloud_backups ORDER BY upload_date DESC')
+      return stmt.all()
+    } catch (error: any) {
+      ErrorLogger.log('DB-GET-007', { error: error.message }, 'DatabaseManager.getAllCloudBackups')
+      throw createError('DB-GET-007', { originalError: error.message }, 'DatabaseManager.getAllCloudBackups')
+    }
+  }
+
+  getCloudBackupByKey(cloudKey: string): any {
+    try {
+      const stmt = this.db.prepare('SELECT * FROM cloud_backups WHERE cloud_key = ?')
+      return stmt.get(cloudKey)
+    } catch (error: any) {
+      ErrorLogger.log('DB-GET-008', { error: error.message }, 'DatabaseManager.getCloudBackupByKey')
+      throw createError('DB-GET-008', { originalError: error.message }, 'DatabaseManager.getCloudBackupByKey')
+    }
+  }
+
+  updateCloudBackupStatus(cloudKey: string, status: 'uploaded' | 'failed' | 'deleted', errorMessage?: string): boolean {
+    try {
+      const stmt = this.db.prepare(`
+        UPDATE cloud_backups 
+        SET status = ?, error_message = ?, updated_at = CURRENT_TIMESTAMP 
+        WHERE cloud_key = ?
+      `)
+      const result = stmt.run(status, errorMessage || null, cloudKey)
+      return result.changes > 0
+    } catch (error: any) {
+      ErrorLogger.log('DB-UPD-006', { error: error.message }, 'DatabaseManager.updateCloudBackupStatus')
+      throw createError('DB-UPD-006', { originalError: error.message }, 'DatabaseManager.updateCloudBackupStatus')
+    }
+  }
+
+  deleteCloudBackup(cloudKey: string): boolean {
+    try {
+      const stmt = this.db.prepare('DELETE FROM cloud_backups WHERE cloud_key = ?')
+      const result = stmt.run(cloudKey)
+      return result.changes > 0
+    } catch (error: any) {
+      ErrorLogger.log('DB-DEL-004', { error: error.message }, 'DatabaseManager.deleteCloudBackup')
+      throw createError('DB-DEL-004', { originalError: error.message }, 'DatabaseManager.deleteCloudBackup')
+    }
+  }
+
+  // Cleanup old cloud backup records (but not the actual files)
+  cleanupOldCloudBackupRecords(daysOld: number = 30): number {
+    try {
+      const stmt = this.db.prepare(`
+        DELETE FROM cloud_backups 
+        WHERE upload_date < datetime('now', '-${daysOld} days')
+      `)
+      const result = stmt.run()
+      return result.changes
+    } catch (error: any) {
+      ErrorLogger.log('DB-DEL-005', { error: error.message }, 'DatabaseManager.cleanupOldCloudBackupRecords')
+      throw createError('DB-DEL-005', { originalError: error.message }, 'DatabaseManager.cleanupOldCloudBackupRecords')
+    }
+  }
+
+  // Security log operations
+  logSecurityEvent(event: {
+    id: string
+    eventType: 'license_tampering' | 'license_validation_failure' | 'time_manipulation' | 'trial_abuse'
+    deviceId: string
+    details?: string
+    previousStatus?: string
+    currentStatus?: string
+    severity?: 'low' | 'medium' | 'high' | 'critical'
+  }): void {
+    try {
+      const stmt = this.db.prepare(`
+        INSERT INTO security_log 
+        (id, event_type, device_id, details, previous_status, current_status, severity, timestamp) 
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      stmt.run(
+        event.id,
+        event.eventType,
+        event.deviceId,
+        event.details || null,
+        event.previousStatus || null,
+        event.currentStatus || null,
+        event.severity || 'medium',
+        new Date().toISOString()
+      )
+    } catch (error: any) {
+      ErrorLogger.log('DB-SEC-001', { error: error.message }, 'DatabaseManager.logSecurityEvent')
+      console.error('Failed to log security event:', error)
+    }
+  }
+
+  getSecurityLogs(limit: number = 100): any[] {
+    try {
+      const stmt = this.db.prepare(`
+        SELECT * FROM security_log 
+        ORDER BY timestamp DESC 
+        LIMIT ?
+      `)
+      return stmt.all(limit)
+    } catch (error: any) {
+      ErrorLogger.log('DB-SEC-002', { error: error.message }, 'DatabaseManager.getSecurityLogs')
+      return []
+    }
+  }
+
+  getSecurityLogsByType(eventType: string, limit: number = 50): any[] {
+    try {
+      const stmt = this.db.prepare(`
+        SELECT * FROM security_log 
+        WHERE event_type = ?
+        ORDER BY timestamp DESC 
+        LIMIT ?
+      `)
+      return stmt.all(eventType, limit)
+    } catch (error: any) {
+      ErrorLogger.log('DB-SEC-003', { error: error.message }, 'DatabaseManager.getSecurityLogsByType')
+      return []
+    }
+  }
+
   close(): void {
     this.db.close()
   }
