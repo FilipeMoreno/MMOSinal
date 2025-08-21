@@ -16,10 +16,11 @@ interface SinalManualDialogProps {
   onClose: () => void
   onMinimize: () => void
   onForceClose?: () => void
+  specificFolder?: MusicFolder // Pasta específica para filtrar
 }
 
 // Internal component that uses the hooks
-function SinalManualDialogContent({ open, onClose, onMinimize, onForceClose }: SinalManualDialogProps) {
+function SinalManualDialogContent({ open, onClose, onMinimize, onForceClose, specificFolder }: SinalManualDialogProps) {
   // Use custom hooks for state management
   const audio = useManualAudio()
   const music = useMusicSelection()
@@ -43,7 +44,8 @@ function SinalManualDialogContent({ open, onClose, onMinimize, onForceClose }: S
         music.setActiveFolder(savedState.activeFolder)
       } else {
         music.clearSelection()
-        music.setActiveFolder('sinal')
+        // Usa pasta específica se fornecida, senão usa 'sinal'
+        music.setActiveFolder(specificFolder || 'sinal')
       }
     }
   }, [open])
@@ -238,13 +240,24 @@ function SinalManualDialogContent({ open, onClose, onMinimize, onForceClose }: S
           {/* Folder Tabs - Now with separate scroll */}
           <div className="flex-1 min-h-0 mt-4">
             <Tabs value={music.activeFolder} onValueChange={(value) => music.setActiveFolder(value as MusicFolder)} className="h-full flex flex-col">
-              <TabsList className="grid grid-cols-5 h-auto mb-4">
-                {availableFolders.slice(0, 5).map((folder) => (
-                  <TabsTrigger key={folder} value={folder} className="text-xs px-2 py-1">
-                    {music.getFolderLabel(folder)}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
+              {/* Só mostra tabs se não for pasta específica */}
+              {!specificFolder && (
+                <TabsList className="grid grid-cols-5 h-auto mb-4">
+                  {availableFolders.slice(0, 5).map((folder) => (
+                    <TabsTrigger key={folder} value={folder} className="text-xs px-2 py-1">
+                      {music.getFolderLabel(folder)}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              )}
+              
+              {/* Mostra título da pasta quando é específica */}
+              {specificFolder && (
+                <div className="mb-4 text-center">
+                  <h3 className="text-lg font-semibold">{music.getFolderLabel(specificFolder)}</h3>
+                  <p className="text-sm text-muted-foreground">Atalho personalizado</p>
+                </div>
+              )}
 
               {availableFolders.map((folder) => (
                 <TabsContent key={folder} value={folder} className="flex-1 min-h-0">
@@ -322,7 +335,7 @@ function SinalManualDialogContent({ open, onClose, onMinimize, onForceClose }: S
 }
 
 // Main component that provides the context
-export function SinalManualDialog({ open, onClose, onMinimize, onForceClose }: SinalManualDialogProps) {
+export function SinalManualDialog({ open, onClose, onMinimize, onForceClose, specificFolder }: SinalManualDialogProps) {
   return (
     <MusicSelectionProvider>
       <ManualAudioProvider isActive={open}>
@@ -331,6 +344,7 @@ export function SinalManualDialog({ open, onClose, onMinimize, onForceClose }: S
           onClose={onClose}
           onMinimize={onMinimize}
           onForceClose={onForceClose}
+          specificFolder={specificFolder}
         />
       </ManualAudioProvider>
     </MusicSelectionProvider>

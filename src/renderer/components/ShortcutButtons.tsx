@@ -1,7 +1,9 @@
 import React from 'react'
-import { Bell, Music, Flame, Users, Volume2, Keyboard, GripVertical } from 'lucide-react'
+import { Bell, Music, Flame, Users, Volume2, Keyboard, GripVertical, MoreVertical, Edit, Copy } from 'lucide-react'
 import { Button } from './ui/button'
 import { Badge } from './ui/badge'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu'
+import { useToast } from '../hooks/useToast'
 import type { Shortcut, MusicFolder } from '@/shared/types'
 
 interface ShortcutButtonsProps {
@@ -11,6 +13,8 @@ interface ShortcutButtonsProps {
   onOpenDialog?: (dialogType: string, shortcut: Shortcut) => void
   onReorderShortcuts?: (reorderedShortcuts: Shortcut[]) => void
   isDraggable?: boolean
+  onEditShortcut?: (shortcut: Shortcut) => void
+  onDuplicateShortcut?: (shortcut: Shortcut) => void
 }
 
 const FOLDER_ICONS: Record<MusicFolder, React.ReactNode> = {
@@ -71,8 +75,11 @@ export function ShortcutButtons({
   emergencyButton, 
   onOpenDialog,
   onReorderShortcuts,
-  isDraggable = false
+  isDraggable = false,
+  onEditShortcut,
+  onDuplicateShortcut
 }: ShortcutButtonsProps) {
+  const { toast } = useToast()
   // Use fallback shortcuts if none are configured
   const displayShortcuts = shortcuts.length > 0 ? shortcuts : FALLBACK_SHORTCUTS
   
@@ -88,38 +95,16 @@ export function ShortcutButtons({
   }
 
   const handleShortcutClick = (shortcut: Shortcut) => {
-    // If onOpenDialog is provided, check if shortcut needs dynamic dialog
+    // If onOpenDialog is provided, check if shortcut needs dialog
     if (onOpenDialog && shortcut.folder) {
-      // Use dynamic dialog for shortcuts without specific songs
-      if (!shortcut.song_id) {
+      // Se tem song_id (música específica) -> usa dialog dinâmico simples
+      if (shortcut.song_id) {
         onOpenDialog('dynamicShortcut', shortcut)
         return
       }
       
-      // Map folder to dialog type for specific songs
-      let dialogType = ''
-      switch (shortcut.folder) {
-        case 'sinal':
-          dialogType = 'sinalManual'
-          break
-        case 'hinos':
-          // Determine if it's national or school hymn based on name
-          if (shortcut.name.toLowerCase().includes('nacional')) {
-            dialogType = 'hinoNacional'
-          } else if (shortcut.name.toLowerCase().includes('colégio') || shortcut.name.toLowerCase().includes('colegio')) {
-            dialogType = 'hinoColegio'
-          } else {
-            dialogType = 'hinoNacional' // Default to national
-          }
-          break
-        case 'oracao':
-          dialogType = 'fundoOracao'
-          break
-        default:
-          dialogType = 'sinalManual' // Fallback
-      }
-      
-      onOpenDialog(dialogType, shortcut)
+      // Se não tem song_id (pasta completa) -> usa SinalManualDialog filtrado
+      onOpenDialog('sinalManual', shortcut)
     } else {
       // Fallback to direct playback
       handleDirectPlayback(shortcut)
@@ -151,7 +136,7 @@ export function ShortcutButtons({
 
   // Drag and drop handlers
   const handleDragStart = (e: React.DragEvent, shortcut: Shortcut, index: number) => {
-    if (!isDraggable) return
+    if (!isDraggable || shortcuts.length === 0) return // Don't allow drag for fallback shortcuts
     
     console.log('Drag start:', shortcut.name, 'index:', index)
     setDraggedShortcut(shortcut)
@@ -167,7 +152,7 @@ export function ShortcutButtons({
   }
 
   const handleDragOver = (e: React.DragEvent, index: number) => {
-    if (!isDraggable) return
+    if (!isDraggable || shortcuts.length === 0) return
     
     e.preventDefault()
     e.stopPropagation()
@@ -181,13 +166,13 @@ export function ShortcutButtons({
   }
 
   const handleDragEnter = (e: React.DragEvent, index: number) => {
-    if (!isDraggable) return
+    if (!isDraggable || shortcuts.length === 0) return
     e.preventDefault()
     setDragOverIndex(index)
   }
 
   const handleDragLeave = (e: React.DragEvent) => {
-    if (!isDraggable) return
+    if (!isDraggable || shortcuts.length === 0) return
     
     // Only clear if leaving the container completely
     const rect = e.currentTarget.getBoundingClientRect()
@@ -200,7 +185,7 @@ export function ShortcutButtons({
   }
 
   const handleDrop = async (e: React.DragEvent, dropIndex: number) => {
-    if (!isDraggable || !onReorderShortcuts) return
+    if (!isDraggable || !onReorderShortcuts || shortcuts.length === 0) return
     
     e.preventDefault()
     e.stopPropagation()
@@ -221,8 +206,8 @@ export function ShortcutButtons({
         return
       }
 
-      // Create new order
-      const reorderedShortcuts = [...displayShortcuts]
+      // Create new order - use only real shortcuts, not fallbacks
+      const reorderedShortcuts = [...shortcuts]
       const [draggedItem] = reorderedShortcuts.splice(draggedIndex, 1)
       reorderedShortcuts.splice(dropIndex, 0, draggedItem)
 
@@ -243,10 +228,21 @@ export function ShortcutButtons({
       await window.electronAPI.database.reorderShortcuts(shortcutOrders)
       onReorderShortcuts(updatedShortcuts)
       
+      // Feedback visual de sucesso
+      toast({
+        title: "Atalhos reordenados",
+        description: "Nova ordem salva com sucesso"
+      })
+      
       console.log('Reorder successful')
       
     } catch (error) {
       console.error('Error reordering shortcuts:', error)
+      toast({
+        title: "Erro ao reordenar",
+        description: "Não foi possível salvar a nova ordem",
+        variant: "destructive"
+      })
     } finally {
       setDraggedShortcut(null)
       setDragOverIndex(null)
@@ -254,7 +250,7 @@ export function ShortcutButtons({
   }
 
   const handleDragEnd = (e: React.DragEvent) => {
-    if (!isDraggable) return
+    if (!isDraggable || shortcuts.length === 0) return
     
     // Reset visual feedback
     if (e.currentTarget instanceof HTMLElement) {
@@ -275,10 +271,10 @@ export function ShortcutButtons({
   return (
     <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
       {shortcutsToShow.map((shortcut, index) => (
-        <Button 
-          key={shortcut.id}
+        <div key={shortcut.id} className="relative">
+          <Button 
           variant="outline" 
-          className={`h-20 flex flex-col gap-2 relative transition-all duration-200 ${
+          className={`h-20 flex flex-col gap-2 relative transition-all duration-200 group ${
             isDraggable ? 'cursor-grab active:cursor-grabbing' : ''
           } ${
             dragOverIndex === index ? 'border-primary border-2 scale-105 bg-primary/5' : ''
@@ -294,7 +290,7 @@ export function ShortcutButtons({
             handleShortcutClick(shortcut)
           }}
           disabled={!shortcut.is_active}
-          draggable={isDraggable && shortcut.is_active}
+          draggable={isDraggable && shortcut.is_active && shortcuts.length > 0}
           onDragStart={(e) => handleDragStart(e, shortcut, index)}
           onDragOver={(e) => handleDragOver(e, index)}
           onDragEnter={(e) => handleDragEnter(e, index)}
@@ -302,7 +298,7 @@ export function ShortcutButtons({
           onDrop={(e) => handleDrop(e, index)}
           onDragEnd={handleDragEnd}
         >
-          {isDraggable && (
+          {isDraggable && shortcuts.length > 0 && (
             <GripVertical className="h-3 w-3 absolute top-1 left-1 text-muted-foreground opacity-50" />
           )}
           
@@ -324,6 +320,47 @@ export function ShortcutButtons({
             </div>
           )}
         </Button>
+        
+        {/* Context Menu - só mostra se pode editar e não é shortcut padrão */}
+        {onEditShortcut && !FALLBACK_SHORTCUTS.some(fallback => fallback.id === shortcut.id) && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="absolute top-1 right-8 h-6 w-6 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
+                onClick={(e) => {
+                  e.stopPropagation()
+                }}
+              >
+                <MoreVertical className="h-3 w-3" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onEditShortcut(shortcut)
+                }}
+              >
+                <Edit className="h-4 w-4 mr-2" />
+                Editar Atalho
+              </DropdownMenuItem>
+              {onDuplicateShortcut && (
+                <DropdownMenuItem
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onDuplicateShortcut(shortcut)
+                  }}
+                >
+                  <Copy className="h-4 w-4 mr-2" />
+                  Duplicar Atalho
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+        </div>
       ))}
       
       {/* Show config button if few shortcuts and no emergency button */}

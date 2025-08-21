@@ -23,6 +23,7 @@ interface AudioDialogProps {
   onClose: () => void
   onMinimize?: () => void
   showMinimizeButton?: boolean
+  context?: string // Contexto específico do modal (ex: 'fundo-oracao', 'hino-nacional')
 }
 
 export function AudioDialog({ 
@@ -32,7 +33,8 @@ export function AudioDialog({
   song, 
   onClose, 
   onMinimize,
-  showMinimizeButton = true
+  showMinimizeButton = true,
+  context
 }: AudioDialogProps) {
   const [audioState, setAudioState] = React.useState<AudioState>({
     isPlaying: false,
@@ -41,6 +43,9 @@ export function AudioDialog({
     duration: 0,
     isPaused: false
   })
+  
+  const [isMyPlayback, setIsMyPlayback] = React.useState(false) // Se este modal é responsável pela reprodução atual
+  const [myPlaybackContext, setMyPlaybackContext] = React.useState<string | null>(null)
 
   // Update audio state periodically
   React.useEffect(() => {
@@ -53,9 +58,15 @@ export function AudioDialog({
         const state = await window.electronAPI.audio.getState()
         const currentSong = await window.electronAPI.audio.getCurrentSong()
         
-        // Only update if this is our song or we don't have a specific song
-        if (!song || (currentSong && currentSong.id === song.id)) {
-          setAudioState({ ...state, currentSong })
+        setAudioState({ ...state, currentSong })
+        
+        // Verifica se este modal é responsável pela reprodução atual
+        if (context && currentSong && song && currentSong.id === song.id) {
+          // Se estamos tocando nossa música e temos contexto, somos responsáveis
+          const isResponsible = myPlaybackContext === context || (!myPlaybackContext && state.isPlaying)
+          setIsMyPlayback(isResponsible)
+        } else {
+          setIsMyPlayback(false)
         }
       } catch (error) {
         console.error('Error updating audio state:', error)
@@ -91,13 +102,19 @@ export function AudioDialog({
 
     try {
       await window.electronAPI.audio.playSong(song)
+      
+      // Define este modal como responsável pela reprodução
+      if (context) {
+        setMyPlaybackContext(context)
+        setIsMyPlayback(true)
+      }
     } catch (error) {
       console.error('Error playing song:', error)
     }
   }
 
   const handlePause = async () => {
-    if (!window.electronAPI?.audio) return
+    if (!window.electronAPI?.audio || !isMyPlayback) return
 
     try {
       await window.electronAPI.audio.pause()
@@ -107,7 +124,7 @@ export function AudioDialog({
   }
 
   const handleResume = async () => {
-    if (!window.electronAPI?.audio) return
+    if (!window.electronAPI?.audio || !isMyPlayback) return
 
     try {
       await window.electronAPI.audio.resume()
@@ -117,10 +134,12 @@ export function AudioDialog({
   }
 
   const handleStop = async () => {
-    if (!window.electronAPI?.audio) return
+    if (!window.electronAPI?.audio || !isMyPlayback) return
 
     try {
       await window.electronAPI.audio.stop()
+      setMyPlaybackContext(null)
+      setIsMyPlayback(false)
     } catch (error) {
       console.error('Error stopping:', error)
     }
@@ -157,11 +176,12 @@ export function AudioDialog({
   }
 
   const handlePlayPause = () => {
-    if (audioState.isPlaying) {
+    if (isMyPlayback && audioState.isPlaying) {
       handlePause()
-    } else if (audioState.isPaused) {
+    } else if (isMyPlayback && audioState.isPaused) {
       handleResume()
     } else {
+      // Sempre permite tocar para tomar controle
       handlePlay()
     }
   }
@@ -203,21 +223,31 @@ export function AudioDialog({
           </CardHeader>
           
           <CardContent className="space-y-4">
-            {/* Progress bar */}
-            <div className="space-y-2">
-              <Slider
-                value={[audioState.duration > 0 ? (audioState.position / audioState.duration) * 100 : 0]}
-                onValueChange={handleSeek}
-                max={100}
-                step={0.1}
-                className="w-full cursor-pointer"
-                disabled={audioState.duration === 0}
-              />
-              <div className="flex justify-between text-xs text-muted-foreground">
-                <span>{formatTime(audioState.position)}</span>
-                <span>{formatTime(audioState.duration)}</span>
+            {/* Progress bar - só mostra se for responsável pela reprodução */}
+            {isMyPlayback && (
+              <div className="space-y-2">
+                <Slider
+                  value={[audioState.duration > 0 ? (audioState.position / audioState.duration) * 100 : 0]}
+                  onValueChange={handleSeek}
+                  max={100}
+                  step={0.1}
+                  className="w-full cursor-pointer"
+                  disabled={audioState.duration === 0 || !isMyPlayback}
+                />
+                <div className="flex justify-between text-xs text-muted-foreground">
+                  <span>{formatTime(audioState.position)}</span>
+                  <span>{formatTime(audioState.duration)}</span>
+                </div>
               </div>
-            </div>
+            )}
+            
+            {/* Mensagem quando não é responsável */}
+            {!isMyPlayback && audioState.isPlaying && (
+              <div className="text-center py-4 text-muted-foreground">
+                <p className="text-sm">Player controlado por outro modal</p>
+                <p className="text-xs">Clique em Play para usar este modal</p>
+              </div>
+            )}
 
             {/* Controls */}
             <div className="flex items-center justify-center gap-3">
@@ -227,7 +257,7 @@ export function AudioDialog({
                 disabled={!song}
                 className="h-12 w-12"
               >
-                {audioState.isPlaying ? (
+                {(isMyPlayback && audioState.isPlaying) ? (
                   <Pause className="h-5 w-5" />
                 ) : (
                   <Play className="h-5 w-5" />
@@ -238,7 +268,7 @@ export function AudioDialog({
                 variant="outline"
                 size="lg"
                 onClick={handleStop}
-                disabled={!audioState.isPlaying && !audioState.isPaused}
+                disabled={!isMyPlayback || (!audioState.isPlaying && !audioState.isPaused)}
                 className="h-12 w-12"
               >
                 <Square className="h-5 w-5" />

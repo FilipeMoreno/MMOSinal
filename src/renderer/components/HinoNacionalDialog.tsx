@@ -95,6 +95,7 @@ export function HinoNacionalDialog({ open, onClose, onMinimize }: HinoNacionalDi
       song={song || undefined}
       onClose={onClose}
       onMinimize={onMinimize}
+      context="hino-nacional"
     />
   )
 }

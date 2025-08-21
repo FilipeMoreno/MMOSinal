@@ -76,6 +76,7 @@ export function FundoOracaoDialog({ open, onClose, onMinimize }: FundoOracaoDial
       song={song || undefined}
       onClose={onClose}
       onMinimize={onMinimize}
+      context="fundo-oracao"
     />
   )
 }

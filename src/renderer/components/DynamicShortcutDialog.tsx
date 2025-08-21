@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader } from './ui/card'
 import { Slider } from './ui/slider'
 import { ScrollArea } from './ui/scroll-area'
 import { Badge } from './ui/badge'
+import { AudioDialog } from './AudioDialog'
 import type { Song, MusicFolder, Shortcut } from '@/shared/types'
 
 interface AudioState {
@@ -51,6 +52,7 @@ export function DynamicShortcutDialog({
   const [songs, setSongs] = React.useState<Song[]>([])
   const [loading, setLoading] = React.useState(false)
   const [selectedSongId, setSelectedSongId] = React.useState<string | null>(null)
+  const [specificSong, setSpecificSong] = React.useState<Song | null>(null)
   const [audioState, setAudioState] = React.useState<AudioState>({
     isPlaying: false,
     volume: 80,
@@ -99,6 +101,10 @@ export function DynamicShortcutDialog({
       // If shortcut has a specific song, select it
       if (shortcut.song_id) {
         setSelectedSongId(shortcut.song_id)
+        const song = folderSongs.find(s => s.id === shortcut.song_id)
+        if (song) {
+          setSpecificSong(song)
+        }
       }
     } catch (error) {
       console.error('Error loading songs:', error)
@@ -212,6 +218,21 @@ export function DynamicShortcutDialog({
   }
 
   if (!shortcut) return null
+
+  // Se é música específica, usa AudioDialog simples
+  if (shortcut.song_id && specificSong) {
+    return (
+      <AudioDialog
+        open={open}
+        title={shortcut.name}
+        icon={<span className="text-xl">{shortcut.folder ? FOLDER_ICONS[shortcut.folder] : '🎵'}</span>}
+        song={specificSong}
+        onClose={onClose}
+        onMinimize={onMinimize}
+        context={`dynamic-${shortcut.id}`}
+      />
+    )
+  }
 
   const folderLabel = shortcut.folder ? FOLDER_LABELS[shortcut.folder] : 'Desconhecido'
   const folderIcon = shortcut.folder ? FOLDER_ICONS[shortcut.folder] : '🎵'

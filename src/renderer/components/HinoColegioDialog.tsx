@@ -95,6 +95,7 @@ export function HinoColegioDialog({ open, onClose, onMinimize }: HinoColegioDial
       song={song || undefined}
       onClose={onClose}
       onMinimize={onMinimize}
+      context="hino-colegio"
     />
   )
 }

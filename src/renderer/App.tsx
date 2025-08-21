@@ -12,6 +12,7 @@ import { HinoColegioDialog } from './components/HinoColegioDialog'
 import { FundoOracaoDialog } from './components/FundoOracaoDialog'
 import { SinalManualDialog } from './components/SinalManualDialog'
 import { DynamicShortcutDialog } from './components/DynamicShortcutDialog'
+import { EditShortcutDialog } from './components/EditShortcutDialog'
 import { AudioPopup } from './components/AudioPopup'
 import { ShortcutButtons } from './components/ShortcutButtons'
 import { EmergencyMode } from './components/EmergencyMode'
@@ -66,11 +67,15 @@ function AppContent() {
     hinoColegio: false,
     fundoOracao: false,
     sinalManual: false,
-    dynamicShortcut: false
+    dynamicShortcut: false,
+    editShortcut: false
   })
   
   // Current shortcut for dynamic dialog
   const [currentShortcut, setCurrentShortcut] = React.useState<any>(null)
+  
+  // Current shortcut for editing
+  const [editingShortcut, setEditingShortcut] = React.useState<any>(null)
   
   // Audio popup state
   const [audioPopup, setAudioPopup] = React.useState<{
@@ -896,8 +901,37 @@ Esta versão representa um sistema de atualização completamente refeito e prof
                   }
                   openDialog(dialogType as keyof typeof dialogStates)
                 }}
-                onReorderShortcuts={loadShortcuts}
+                onReorderShortcuts={(reorderedShortcuts) => {
+                  // O ShortcutButtons já atualiza o banco de dados, só precisamos recarregar
+                  loadShortcuts()
+                }}
                 isDraggable={true}
+                onEditShortcut={(shortcut) => {
+                  setEditingShortcut(shortcut)
+                  openDialog('editShortcut')
+                }}
+                onDuplicateShortcut={async (shortcut) => {
+                  try {
+                    // Criar cópia do atalho com novo nome
+                    const duplicatedShortcut = {
+                      name: `${shortcut.name} (Cópia)`,
+                      description: shortcut.description,
+                      key_combination: `${shortcut.key_combination}+Shift`, // Modifica a tecla para evitar conflito
+                      song_id: shortcut.song_id,
+                      folder: shortcut.folder,
+                      is_active: shortcut.is_active,
+                      display_order: shortcuts.length + 1
+                    }
+                    
+                    await window.electronAPI.database.createShortcut(duplicatedShortcut)
+                    loadShortcuts()
+                    
+                    // Feedback visual
+                    console.log('Atalho duplicado com sucesso')
+                  } catch (error) {
+                    console.error('Erro ao duplicar atalho:', error)
+                  }
+                }}
                 emergencyButton={
                   <EmergencyButton
                     className="h-20 w-full"
@@ -967,6 +1001,7 @@ Esta versão representa um sistema de atualização completamente refeito e prof
             setDialogStates(prev => ({ ...prev, sinalManual: false }))
             setAudioPopup({ show: false, title: '', type: null })
           }}
+          specificFolder={currentShortcut?.folder}
         />
         
         <DynamicShortcutDialog
@@ -983,6 +1018,18 @@ Esta versão representa um sistema de atualização completamente refeito e prof
               title: `🎵 ${currentShortcut?.name || 'Atalho Dinâmico'}`,
               type: null
             })
+          }}
+        />
+
+        <EditShortcutDialog
+          open={dialogStates.editShortcut}
+          shortcut={editingShortcut}
+          onClose={() => {
+            closeDialog('editShortcut')
+            setEditingShortcut(null)
+          }}
+          onShortcutUpdated={() => {
+            loadShortcuts()
           }}
         />
 
