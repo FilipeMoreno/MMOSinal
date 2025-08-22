@@ -295,8 +295,11 @@ const electronAPI = {
   // License operations
   license: {
     getStatus: () => ipcRenderer.invoke('license-get-status'),
+    getInfo: () => ipcRenderer.invoke('license-get-info'),
     startTrial: () => ipcRenderer.invoke('license-start-trial'),
     openActivationFlow: () => ipcRenderer.invoke('license-open-activation-flow'),
+    openSaaSDashboard: () => ipcRenderer.invoke('license-open-saas-dashboard'),
+    openSupportTicket: (subject?: string, category?: string) => ipcRenderer.invoke('license-open-support-ticket', subject, category),
     activate: (activationToken: string) => ipcRenderer.invoke('license-activate', activationToken),
     validateLicense: () => ipcRenderer.invoke('license-validate'),
     deactivate: () => ipcRenderer.invoke('license-deactivate'),

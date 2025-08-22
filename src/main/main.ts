@@ -1860,3 +1860,32 @@ ipcMain.handle('license-get-r2-config', async () => {
     }
   }
 })
+
+// Additional SaaS integration handlers
+ipcMain.handle('license-get-info', () => {
+  return licenseService.getLicenseInfo()
+})
+
+ipcMain.handle('license-open-saas-dashboard', async () => {
+  try {
+    await licenseService.openSaaSDashboard()
+    return { success: true }
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error'
+    }
+  }
+})
+
+ipcMain.handle('license-open-support-ticket', async (_, subject?: string, category?: string) => {
+  try {
+    await licenseService.openSupportTicket(subject, category)
+    return { success: true }
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error'
+    }
+  }
+})

@@ -42,8 +42,9 @@ class LicenseService {
   private licenseInfo: LicenseInfo | null = null
   private deviceId: string
   private apiBaseUrl: string = process.env.LICENSE_API_URL || 'https://api.mmosinal.com'
+  private saasApiUrl: string = process.env.SAAS_API_URL || 'http://localhost:3001/api'
   private validationInterval: NodeJS.Timeout | null = null
-  private readonly TRIAL_DAYS = 3
+  private readonly TRIAL_DAYS = 30 // Extended trial period for SaaS
   private readonly OFFLINE_GRACE_DAYS = 7
 
   private readonly LICENSE_SECRET: string = 'K5s7dF9J2hG1P4rW0aX8zY3bC6vN9mQ';
@@ -285,7 +286,7 @@ class LicenseService {
     }
   }
 
-  async startTrial(): Promise<{ success: boolean; error?: string; trialEndsAt?: string }> {
+  async startTrial(): Promise<{ success: boolean; error?: string; trialEndsAt?: string; userAccount?: any }> {
     try {
       // Check if trial already started locally
       if (this.licenseInfo?.trialStartedAt) {
@@ -295,33 +296,46 @@ class LicenseService {
         }
       }
 
-      // Check with server if deviceId already had a trial
+      // Check with SaaS API if deviceId already had a trial
       try {
-        const serverResponse = await fetch(`${this.apiBaseUrl}/trial/check/${this.deviceId}`, {
-          method: 'GET',
+        const saasResponse = await fetch(`${this.saasApiUrl}/trial/check`, {
+          method: 'POST',
           headers: {
             'Content-Type': 'application/json'
-          }
+          },
+          body: JSON.stringify({
+            deviceId: this.deviceId,
+            deviceInfo: {
+              platform: os.platform(),
+              arch: os.arch(),
+              hostname: os.hostname(),
+              deviceName: os.hostname()
+            }
+          })
         })
 
-        if (serverResponse.ok) {
-          const serverData = await serverResponse.json()
-          if (serverData.hasTrialHistory) {
+        if (saasResponse.ok) {
+          const saasData = await saasResponse.json()
+          if (saasData.hasTrialHistory) {
             return {
               success: false,
               error: 'Este dispositivo já utilizou o período de avaliação'
             }
           }
-        } else if (serverResponse.status === 404) {
-          // Device not found in server, proceed with trial
-          console.log('Device not found in server, allowing trial')
+          
+          // SaaS returned user account info for trial
+          const userAccount = saasData.userAccount
+          console.log('SaaS trial approved, user account:', userAccount?.email)
+        } else if (saasResponse.status === 404) {
+          // Device not found in SaaS, create trial user
+          console.log('Device not found in SaaS, creating trial user')
         } else {
-          // Server error, but allow trial for user experience (will validate later)
-          console.warn('Server check failed, allowing trial with warning')
+          // SaaS error, but allow trial for user experience (will validate later)
+          console.warn('SaaS check failed, allowing trial with warning')
         }
       } catch (error) {
         // Network error, allow trial offline but mark for later validation
-        console.warn('Failed to check trial history with server, proceeding offline:', error)
+        console.warn('Failed to check trial history with SaaS, proceeding offline:', error)
       }
 
       // Use trusted time for trial
@@ -367,29 +381,65 @@ class LicenseService {
   }
 
   private async registerTrialWithServer(): Promise<void> {
-    const response = await fetch(`${this.apiBaseUrl}/trial/start`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        deviceId: this.deviceId,
-        deviceInfo: {
-          platform: os.platform(),
-          arch: os.arch(),
-          hostname: os.hostname()
-        }
+    // Register with both legacy API and SaaS panel
+    const registrationPromises = []
+    
+    // Legacy API registration
+    registrationPromises.push(
+      fetch(`${this.apiBaseUrl}/trial/start`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          deviceId: this.deviceId,
+          deviceInfo: {
+            platform: os.platform(),
+            arch: os.arch(),
+            hostname: os.hostname()
+          }
+        })
       })
-    })
-
-    if (!response.ok) {
-      throw new Error(`Trial registration failed: ${response.statusText}`)
+    )
+    
+    // SaaS panel registration
+    registrationPromises.push(
+      fetch(`${this.saasApiUrl}/trial/register`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          deviceId: this.deviceId,
+          deviceInfo: {
+            platform: os.platform(),
+            arch: os.arch(),
+            hostname: os.hostname(),
+            deviceName: os.hostname(),
+            appVersion: app.getVersion()
+          },
+          trialStartedAt: new Date().toISOString(),
+          trialEndsAt: this.licenseInfo?.trialEndsAt
+        })
+      })
+    )
+    
+    // Wait for at least one to succeed
+    const results = await Promise.allSettled(registrationPromises)
+    const hasSuccess = results.some(result => 
+      result.status === 'fulfilled' && result.value.ok
+    )
+    
+    if (!hasSuccess) {
+      console.warn('All trial registrations failed, but continuing with local trial')
     }
   }
 
   async openActivationFlow(): Promise<void> {
     try {
-      const activationUrl = `${this.apiBaseUrl.replace('api.', '')}/activate?deviceId=${this.deviceId}`
+      // Open SaaS panel activation page
+      const saasUrl = this.saasApiUrl.replace('/api', '')
+      const activationUrl = `${saasUrl}/auth/login?redirect=/dashboard/licenses/activate&deviceId=${this.deviceId}`
       await shell.openExternal(activationUrl)
     } catch (error) {
       console.error('Error opening activation flow:', error)
@@ -397,38 +447,68 @@ class LicenseService {
     }
   }
 
-  async activateLicense(activationToken: string): Promise<{ success: boolean; error?: string; r2Config?: R2BackupConfig }> {
+  async activateLicense(activationToken: string): Promise<{ success: boolean; error?: string; r2Config?: R2BackupConfig; userAccount?: any }> {
     try {
-      const response = await fetch(`${this.apiBaseUrl}/licenses/activate`, {
+      // Try SaaS API first
+      const saasResponse = await fetch(`${this.saasApiUrl}/licenses/activate`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
           deviceId: this.deviceId,
-          activationToken
+          activationToken,
+          deviceInfo: {
+            platform: os.platform(),
+            arch: os.arch(),
+            hostname: os.hostname(),
+            deviceName: os.hostname(),
+            appVersion: app.getVersion()
+          }
         })
       })
 
-      if (!response.ok) {
-        const errorData = await response.json()
-        return {
-          success: false,
-          error: errorData.message || 'Activation failed'
-        }
-      }
+      let data
+      let userAccount
+      
+      if (saasResponse.ok) {
+        data = await saasResponse.json()
+        userAccount = data.userAccount
+        console.log('License activated via SaaS panel for user:', userAccount?.email)
+      } else {
+        // Fallback to legacy API
+        const legacyResponse = await fetch(`${this.apiBaseUrl}/licenses/activate`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            deviceId: this.deviceId,
+            activationToken
+          })
+        })
 
-      const data = await response.json()
+        if (!legacyResponse.ok) {
+          const errorData = await legacyResponse.json()
+          return {
+            success: false,
+            error: errorData.message || 'Activation failed'
+          }
+        }
+        
+        data = await legacyResponse.json()
+        console.log('License activated via legacy API')
+      }
       
       this.licenseInfo = {
         id: data.license.id,
         userId: data.license.userId,
         deviceId: this.deviceId,
-        licenseKey: data.license.key,
+        licenseKey: data.license.key || data.license.licenseKey,
         status: 'active',
         expiresAt: data.license.expiresAt,
         activatedAt: new Date().toISOString(),
-        features: data.license.features || ['basic'],
+        features: data.license.features || ['basic', 'cloud_backup'],
         lastValidation: new Date().toISOString(),
         offlineValidUntil: new Date(Date.now() + (this.OFFLINE_GRACE_DAYS * 24 * 60 * 60 * 1000)).toISOString()
       }
@@ -437,7 +517,8 @@ class LicenseService {
 
       return {
         success: true,
-        r2Config: data.r2Config // R2 credentials for automatic backup
+        r2Config: data.r2Config, // R2 credentials for automatic backup
+        userAccount
       }
     } catch (error) {
       console.error('Error activating license:', error)
@@ -466,29 +547,7 @@ class LicenseService {
         })
         
         // Force online validation if time manipulation suspected
-        try {
-          const response = await fetch(`${this.apiBaseUrl}/licenses/validate/${this.deviceId}`, {
-            headers: {
-              'Authorization': `Bearer ${this.licenseInfo.licenseKey}`
-            }
-          })
-
-          if (response.ok) {
-            const data = await response.json()
-            this.licenseInfo.status = data.status
-            this.licenseInfo.lastValidation = trustedTime.toISOString()
-            this.licenseInfo.offlineValidUntil = new Date(trustedTime.getTime() + (this.OFFLINE_GRACE_DAYS * 24 * 60 * 60 * 1000)).toISOString()
-            await this.saveLicenseInfo()
-            return data.status === 'active'
-          } else {
-            // If online validation fails and time manipulation is suspected, deny access
-            console.error('Online validation required due to time manipulation but failed')
-            return false
-          }
-        } catch (error) {
-          console.error('Forced online validation failed due to time manipulation:', error)
-          return false
-        }
+        return await this.performOnlineValidation(trustedTime, true)
       }
 
       // Use trusted time for all validations
@@ -502,23 +561,9 @@ class LicenseService {
       }
 
       // Try online validation
-      try {
-        const response = await fetch(`${this.apiBaseUrl}/licenses/validate/${this.deviceId}`, {
-          headers: {
-            'Authorization': `Bearer ${this.licenseInfo.licenseKey}`
-          }
-        })
-
-        if (response.ok) {
-          const data = await response.json()
-          this.licenseInfo.status = data.status
-          this.licenseInfo.lastValidation = now.toISOString()
-          this.licenseInfo.offlineValidUntil = new Date(now.getTime() + (this.OFFLINE_GRACE_DAYS * 24 * 60 * 60 * 1000)).toISOString()
-          await this.saveLicenseInfo()
-          return data.status === 'active'
-        }
-      } catch (error) {
-        console.warn('Online validation failed, using offline validation:', error)
+      const onlineValidation = await this.performOnlineValidation(now)
+      if (onlineValidation !== null) {
+        return onlineValidation
       }
 
       // Fallback to offline validation (using trusted time)
@@ -533,6 +578,64 @@ class LicenseService {
     } catch (error) {
       console.error('Error validating license:', error)
       return false
+    }
+  }
+  
+  private async performOnlineValidation(trustedTime: Date, required: boolean = false): Promise<boolean | null> {
+    try {
+      // Try SaaS API validation first
+      const saasResponse = await fetch(`${this.saasApiUrl}/licenses/validate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${this.licenseInfo?.licenseKey}`
+        },
+        body: JSON.stringify({
+          deviceId: this.deviceId,
+          licenseKey: this.licenseInfo?.licenseKey,
+          lastHeartbeat: trustedTime.toISOString()
+        })
+      })
+
+      if (saasResponse.ok) {
+        const data = await saasResponse.json()
+        this.licenseInfo!.status = data.status
+        this.licenseInfo!.lastValidation = trustedTime.toISOString()
+        this.licenseInfo!.offlineValidUntil = new Date(trustedTime.getTime() + (this.OFFLINE_GRACE_DAYS * 24 * 60 * 60 * 1000)).toISOString()
+        await this.saveLicenseInfo()
+        console.log('License validated via SaaS panel:', data.status)
+        return data.status === 'active'
+      }
+      
+      // Fallback to legacy API
+      const legacyResponse = await fetch(`${this.apiBaseUrl}/licenses/validate/${this.deviceId}`, {
+        headers: {
+          'Authorization': `Bearer ${this.licenseInfo?.licenseKey}`
+        }
+      })
+
+      if (legacyResponse.ok) {
+        const data = await legacyResponse.json()
+        this.licenseInfo!.status = data.status
+        this.licenseInfo!.lastValidation = trustedTime.toISOString()
+        this.licenseInfo!.offlineValidUntil = new Date(trustedTime.getTime() + (this.OFFLINE_GRACE_DAYS * 24 * 60 * 60 * 1000)).toISOString()
+        await this.saveLicenseInfo()
+        console.log('License validated via legacy API:', data.status)
+        return data.status === 'active'
+      }
+      
+      if (required) {
+        console.error('Online validation required but all APIs failed')
+        return false
+      }
+      
+      return null // Allow offline validation
+    } catch (error) {
+      console.warn('Online validation failed:', error)
+      if (required) {
+        return false
+      }
+      return null // Allow offline validation
     }
   }
 
@@ -585,17 +688,32 @@ class LicenseService {
     }
 
     try {
-      const response = await fetch(`${this.apiBaseUrl}/licenses/${this.licenseInfo.id}/r2-config`, {
+      // Try SaaS API first
+      const saasResponse = await fetch(`${this.saasApiUrl}/licenses/${this.licenseInfo.id}/backup-config`, {
+        headers: {
+          'Authorization': `Bearer ${this.licenseInfo.licenseKey}`,
+          'Content-Type': 'application/json'
+        }
+      })
+
+      if (saasResponse.ok) {
+        console.log('R2 config obtained via SaaS panel')
+        return await saasResponse.json()
+      }
+      
+      // Fallback to legacy API
+      const legacyResponse = await fetch(`${this.apiBaseUrl}/licenses/${this.licenseInfo.id}/r2-config`, {
         headers: {
           'Authorization': `Bearer ${this.licenseInfo.licenseKey}`
         }
       })
 
-      if (!response.ok) {
-        throw new Error('Failed to get R2 config')
+      if (legacyResponse.ok) {
+        console.log('R2 config obtained via legacy API')
+        return await legacyResponse.json()
       }
-
-      return await response.json()
+      
+      throw new Error('Failed to get R2 config from both APIs')
     } catch (error) {
       console.error('Error getting R2 backup config:', error)
       return null
@@ -625,13 +743,60 @@ class LicenseService {
   getDeviceId(): string {
     return this.deviceId
   }
+  
+  getLicenseInfo(): LicenseInfo | null {
+    return this.licenseInfo
+  }
+  
+  getSaasApiUrl(): string {
+    return this.saasApiUrl
+  }
+  
+  async openSaaSDashboard(): Promise<void> {
+    try {
+      const saasUrl = this.saasApiUrl.replace('/api', '')
+      const dashboardUrl = `${saasUrl}/auth/login?redirect=/dashboard`
+      await shell.openExternal(dashboardUrl)
+    } catch (error) {
+      console.error('Error opening SaaS dashboard:', error)
+      throw error
+    }
+  }
+  
+  async openSupportTicket(subject?: string, category?: string): Promise<void> {
+    try {
+      const saasUrl = this.saasApiUrl.replace('/api', '')
+      const ticketUrl = `${saasUrl}/auth/login?redirect=/dashboard/tickets/new${subject ? `&subject=${encodeURIComponent(subject)}` : ''}${category ? `&category=${category}` : ''}`
+      await shell.openExternal(ticketUrl)
+    } catch (error) {
+      console.error('Error opening support ticket:', error)
+      throw error
+    }
+  }
 
   async deactivateLicense(): Promise<void> {
     if (!this.licenseInfo) return
 
-    try {
-      // Notify server about deactivation
-      await fetch(`${this.apiBaseUrl}/licenses/deactivate`, {
+    const deactivationPromises = []
+    
+    // Notify SaaS API about deactivation
+    deactivationPromises.push(
+      fetch(`${this.saasApiUrl}/licenses/deactivate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${this.licenseInfo.licenseKey}`
+        },
+        body: JSON.stringify({
+          deviceId: this.deviceId,
+          licenseKey: this.licenseInfo.licenseKey
+        })
+      })
+    )
+    
+    // Notify legacy API about deactivation
+    deactivationPromises.push(
+      fetch(`${this.apiBaseUrl}/licenses/deactivate`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -641,8 +806,13 @@ class LicenseService {
           deviceId: this.deviceId
         })
       })
+    )
+    
+    try {
+      await Promise.allSettled(deactivationPromises)
+      console.log('License deactivation notifications sent')
     } catch (error) {
-      console.warn('Failed to notify server about deactivation:', error)
+      console.warn('Failed to notify servers about deactivation:', error)
     }
 
     // Clear local license
@@ -653,3 +823,24 @@ class LicenseService {
 
 // Singleton instance
 export const licenseService = new LicenseService()
+
+// Additional types for SaaS integration
+export interface SaaSSyncData {
+  deviceId: string
+  licenseKey?: string
+  userId?: string
+  lastBackup?: string
+  backupCount?: number
+  appVersion?: string
+  deviceName?: string
+  lastSeen?: string
+}
+
+export interface SaaSUserAccount {
+  id: string
+  email: string
+  name: string
+  subscriptionStatus: string
+  subscriptionPlan: string
+  trialEndsAt?: string
+}

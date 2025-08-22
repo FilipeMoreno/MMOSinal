@@ -376,6 +376,7 @@ class R2BackupService {
     try {
       const { licenseService } = await import('./licenseService')
       const status = licenseService.getStatus()
+      const licenseInfo = licenseService.getLicenseInfo()
       
       // Only upload if licensed or in trial
       if (!status.licensed && !status.isTrialActive) {
@@ -386,25 +387,151 @@ class R2BackupService {
         }
       }
 
-      // Try to configure if not already configured
-      if (!this.isConfigured) {
-        const configured = await this.configureFromLicense()
-        if (!configured) {
-          return {
-            success: false,
-            error: 'Não foi possível configurar backup na nuvem',
-            uploadedAt: new Date().toISOString()
-          }
+      if (!licenseInfo) {
+        return {
+          success: false,
+          error: 'Informações de licença não disponíveis',
+          uploadedAt: new Date().toISOString()
         }
       }
 
-      return await this.uploadBackup(filePath, customName)
+      // Use SaaS-managed upload instead of direct R2 access
+      return await this.uploadBackupViaSaaS(filePath, customName, licenseInfo)
     } catch (error) {
       return {
         success: false,
         error: error instanceof Error ? error.message : 'Erro desconhecido',
         uploadedAt: new Date().toISOString()
       }
+    }
+  }
+  
+  private async uploadBackupViaSaaS(filePath: string, customName: string | undefined, licenseInfo: any): Promise<BackupUploadResult> {
+    try {
+      const fileName = customName || basename(filePath)
+      const stats = await fs.stat(filePath)
+      const saasApiUrl = licenseService.getSaasApiUrl()
+      
+      // Step 1: Request upload URL from SaaS
+      const prepareResponse = await fetch(`${saasApiUrl}/cloud-backups/upload`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${licenseInfo.licenseKey}`
+        },
+        body: JSON.stringify({
+          fileName,
+          fileSize: stats.size,
+          deviceId: licenseInfo.deviceId,
+          appVersion: app.getVersion()
+        })
+      })
+
+      if (!prepareResponse.ok) {
+        const errorData = await prepareResponse.json()
+        throw new Error(errorData.error || 'Failed to prepare upload')
+      }
+
+      const { uploadUrl, backupId, key } = await prepareResponse.json()
+
+      // Step 2: Upload directly to R2 using presigned URL
+      const fileBuffer = await fs.readFile(filePath)
+      const uploadResponse = await fetch(uploadUrl, {
+        method: 'PUT',
+        body: fileBuffer,
+        headers: {
+          'Content-Type': 'application/zip',
+          'Content-Length': stats.size.toString()
+        }
+      })
+
+      if (!uploadResponse.ok) {
+        throw new Error(`Upload failed: ${uploadResponse.statusText}`)
+      }
+
+      // Step 3: Calculate hash and notify SaaS of completion
+      const crypto = require('crypto')
+      const backupHash = crypto.createHash('sha256').update(fileBuffer).digest('hex')
+      
+      const completeResponse = await fetch(`${saasApiUrl}/cloud-backups/complete`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${licenseInfo.licenseKey}`
+        },
+        body: JSON.stringify({
+          backupId,
+          backupHash,
+          actualFileSize: stats.size
+        })
+      })
+
+      if (!completeResponse.ok) {
+        console.warn('Failed to complete backup registration with SaaS')
+      }
+
+      console.log('✅ Backup uploaded via SaaS-managed R2')
+      
+      return {
+        success: true,
+        key,
+        url: uploadUrl,
+        uploadedAt: new Date().toISOString()
+      }
+      
+    } catch (error) {
+      console.error('SaaS backup upload failed:', error)
+      throw error
+    }
+  }
+  
+  // Legacy method - kept for backward compatibility
+  private async syncBackupWithSaaS(uploadResult: BackupUploadResult, fileName: string, backupPath: string): Promise<void> {
+    console.log('⚠️ Using legacy sync method - consider upgrading to SaaS-managed uploads')
+    
+    try {
+      const { licenseService } = await import('./licenseService')
+      const licenseInfo = licenseService.getLicenseInfo()
+      if (!licenseInfo) return
+      
+      const stats = await fs.stat(backupPath)
+      const saasApiUrl = licenseService.getSaasApiUrl()
+      
+      // Calculate backup hash for integrity
+      const crypto = require('crypto')
+      const fileContent = await fs.readFile(backupPath)
+      const backupHash = crypto.createHash('sha256').update(fileContent).digest('hex')
+      
+      const response = await fetch(`${saasApiUrl}/cloud-backups/legacy-sync`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${licenseInfo.licenseKey}`
+        },
+        body: JSON.stringify({
+          userId: licenseInfo.userId,
+          licenseKeyId: licenseInfo.id,
+          backupName: fileName,
+          cloudKey: uploadResult.key,
+          fileSize: stats.size,
+          backupHash,
+          appVersion: app.getVersion(),
+          deviceName: require('os').hostname(),
+          uploadDate: uploadResult.uploadedAt,
+          retentionUntil: new Date(Date.now() + (90 * 24 * 60 * 60 * 1000)).toISOString(),
+          status: 'uploaded',
+          storageProvider: 'cloudflare_r2',
+          compressionRatio: 0.65
+        })
+      })
+      
+      if (response.ok) {
+        console.log('✅ Legacy backup metadata synced with SaaS panel')
+      } else {
+        console.warn('⚠️ Failed to sync backup metadata with SaaS panel:', response.status)
+      }
+    } catch (error) {
+      console.warn('⚠️ Failed to sync backup metadata with SaaS panel:', error)
     }
   }
 }
