@@ -150,28 +150,23 @@ export function CloudBackupManager({ isLicensed }: CloudBackupManagerProps) {
     }
   }
 
-  const testConnection = async () => {
+  const refreshBackups = async () => {
     if (!window.electronAPI?.cloudBackup) return
 
     try {
       setLoading(true)
-      const result = await window.electronAPI.cloudBackup.testConnection()
+      await loadCloudBackups()
+      await loadStorageInfo()
       
-      if (result.success) {
-        toast({
-          title: 'Conexão OK',
-          description: 'Conexão com o serviço de backup está funcionando'
-        })
-        await loadCloudBackups()
-        await loadStorageInfo()
-      } else {
-        throw new Error(result.error)
-      }
-    } catch (error) {
-      console.error('Error testing connection:', error)
       toast({
-        title: 'Erro de Conexão',
-        description: 'Não foi possível conectar ao serviço de backup',
+        title: 'Lista Atualizada',
+        description: 'Backups na nuvem foram atualizados com sucesso'
+      })
+    } catch (error) {
+      console.error('Error refreshing backups:', error)
+      toast({
+        title: 'Erro ao Atualizar',
+        description: 'Não foi possível atualizar a lista de backups',
         variant: 'destructive'
       })
     } finally {
@@ -371,9 +366,9 @@ export function CloudBackupManager({ isLicensed }: CloudBackupManagerProps) {
             <p className="text-sm text-muted-foreground mb-4">
               Verifique sua conexão com a internet e tente novamente em alguns instantes.
             </p>
-            <Button variant="outline" onClick={checkAvailability}>
+            <Button variant="outline" onClick={refreshBackups}>
               <RefreshCw className="mr-2 h-4 w-4" />
-              Tentar Novamente
+              Atualizar
             </Button>
           </div>
         </CardContent>
@@ -402,11 +397,11 @@ export function CloudBackupManager({ isLicensed }: CloudBackupManagerProps) {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={testConnection}
+                onClick={refreshBackups}
                 disabled={loading}
               >
                 <RefreshCw className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-                {loading ? 'Testando...' : 'Testar Conexão'}
+                {loading ? 'Atualizando...' : 'Atualizar'}
               </Button>
             </div>
           </div>
