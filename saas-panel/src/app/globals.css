@@ -33,6 +33,10 @@
     @apply btn bg-danger-600 text-white hover:bg-danger-700 focus:ring-danger-500;
   }
   
+  .btn-warning {
+    @apply btn bg-warning-600 text-white hover:bg-warning-700 focus:ring-warning-500;
+  }
+  
   .btn-sm {
     @apply px-3 py-1.5 text-xs;
   }

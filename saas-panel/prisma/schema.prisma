@@ -1,0 +1,213 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  password  String
+  role      Role     @default(USER)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  schools    School[]
+  licenses   License[]
+  tickets    Ticket[]
+  backups    CloudBackup[]
+  sessions   Session[]
+
+  @@map("users")
+}
+
+model School {
+  id          String   @id @default(cuid())
+  name        String
+  address     String?
+  phone       String?
+  email       String?
+  userId      String
+  licenseId   String?  @unique
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  license     License?  @relation(fields: [licenseId], references: [id])
+  backups     CloudBackup[]
+
+  @@map("schools")
+}
+
+model License {
+  id          String      @id @default(cuid())
+  key         String      @unique // License key (e.g., "TRIAL" for trials or actual key)
+  userId      String
+  schoolId    String?
+  type        LicenseType @default(BASIC)
+  status      LicenseStatus @default(ACTIVE)
+  validUntil  DateTime
+  maxDevices  Int         @default(1)
+  features    Json        @default("{}")
+  stripeSubscriptionId String?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  // Relations
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  school      School?
+  activations LicenseActivation[]
+
+  @@map("licenses")
+}
+
+model LicenseActivation {
+  id          String   @id @default(cuid())
+  licenseId   String
+  deviceId    String
+  deviceName  String?
+  activatedAt DateTime @default(now())
+  lastSeen    DateTime @default(now())
+
+  // Relations
+  license License @relation(fields: [licenseId], references: [id], onDelete: Cascade)
+
+  @@unique([licenseId, deviceId])
+  @@map("license_activations")
+}
+
+model CloudBackup {
+  id               String       @id @default(cuid())
+  userId           String
+  schoolId         String?
+  name             String
+  description      String?
+  fileUrl          String
+  fileSize         BigInt
+  originalFileSize BigInt?
+  status           BackupStatus @default(PENDING)
+  uploadedAt       DateTime?
+  uploadCompletedAt DateTime?
+  expiresAt        DateTime?
+  backupHash       String?
+  retentionUntil   DateTime?
+  deviceId         String?
+  appVersion       String?
+  compressionRatio Float?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  // Relations
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  school School? @relation(fields: [schoolId], references: [id])
+
+  @@map("cloud_backups")
+}
+
+model Ticket {
+  id          String       @id @default(cuid())
+  userId      String
+  title       String
+  description String
+  priority    TicketPriority @default(MEDIUM)
+  status      TicketStatus @default(OPEN)
+  category    TicketCategory @default(GENERAL)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  closedAt    DateTime?
+
+  // Relations
+  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages TicketMessage[]
+
+  @@map("tickets")
+}
+
+model TicketMessage {
+  id        String   @id @default(cuid())
+  ticketId  String
+  content   String
+  isStaff   Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  // Relations
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@map("ticket_messages")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  userId       String
+  sessionToken String   @unique
+  expires      DateTime
+  createdAt    DateTime @default(now())
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+// Enums
+enum Role {
+  USER
+  ADMIN
+  SUPPORT
+}
+
+enum LicenseType {
+  TRIAL
+  BASIC
+  PREMIUM
+  ENTERPRISE
+}
+
+enum LicenseStatus {
+  ACTIVE
+  EXPIRED
+  SUSPENDED
+  CANCELLED
+}
+
+enum BackupStatus {
+  PENDING
+  UPLOADING
+  UPLOADED
+  COMPLETED
+  FAILED
+  EXPIRED
+  DELETED
+  PROCESSING
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum TicketCategory {
+  GENERAL
+  TECHNICAL
+  BILLING
+  LICENSE
+  BACKUP
+}

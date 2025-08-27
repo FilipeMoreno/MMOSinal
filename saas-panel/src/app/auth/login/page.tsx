@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { signIn, getSession } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { EyeIcon, EyeSlashIcon, KeyIcon } from 'lucide-react'
+import { EyeIcon, EyeOffIcon, KeyIcon } from 'lucide-react'
 import toast from 'react-hot-toast'
 
 export default function LoginPage() {
@@ -30,7 +30,7 @@ export default function LoginPage() {
       } else {
         // Get session to check user role
         const session = await getSession()
-        if (session?.user.role === 'admin') {
+        if (session?.user.role === 'ADMIN') {
           router.push('/admin/dashboard')
         } else {
           router.push('/dashboard')
@@ -100,7 +100,7 @@ export default function LoginPage() {
                   onClick={() => setShowPassword(!showPassword)}
                 >
                   {showPassword ? (
-                    <EyeSlashIcon className="h-5 w-5 text-gray-400" />
+                    <EyeOffIcon className="h-5 w-5 text-gray-400" />
                   ) : (
                     <EyeIcon className="h-5 w-5 text-gray-400" />
                   )}
@@ -149,20 +149,7 @@ export default function LoginPage() {
           </div>
         </form>
 
-        {/* Demo credentials */}
-        <div className="mt-8 border-t pt-6">
-          <h3 className="text-sm font-medium text-gray-700 mb-3">Credenciais de demonstração:</h3>
-          <div className="space-y-2 text-sm">
-            <div className="bg-blue-50 p-3 rounded-md">
-              <p className="font-medium text-blue-900">Usuário:</p>
-              <p className="text-blue-700">user@mmosinal.com / password123</p>
-            </div>
-            <div className="bg-red-50 p-3 rounded-md">
-              <p className="font-medium text-red-900">Administrador:</p>
-              <p className="text-red-700">admin@mmosinal.com / admin123</p>
-            </div>
-          </div>
-        </div>
+        
       </div>
     </div>
   )

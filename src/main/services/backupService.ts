@@ -3,7 +3,7 @@ import { join } from 'path'
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSync } from 'fs'
 import { database } from '../database/database'
 import { loggingService } from './loggingService'
-import { r2BackupService } from './r2BackupService'
+import { cloudBackupService } from './cloudBackupService'
 
 // Use require for JSZip to avoid TypeScript import issues
 const JSZip = require('jszip')
@@ -217,44 +217,24 @@ export class BackupService {
         compressionOptions: { level: 6 }
       })
 
-      // 7. Salvar arquivo
+      // 7. Salvar arquivo automaticamente na pasta de backups (sem dialog)
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-').substring(0, 19)
-      const defaultFileName = `mmosinal-backup-${timestamp}.mmosinal`
+      const fileName = `backup-${timestamp}.mmosinal`
+      const filePath = join(this.getBackupPath(), fileName)
       
-      const result = await dialog.showSaveDialog({
-        title: 'Salvar Backup',
-        defaultPath: defaultFileName,
-        filters: [
-          { name: 'Backup MMOSinal', extensions: ['mmosinal'] },
-          { name: 'Todos os arquivos', extensions: ['*'] }
-        ]
-      })
+      writeFileSync(filePath, zipContent)
 
-      if (result.canceled || !result.filePath) {
-        return { success: false, error: 'Backup cancelado pelo usuário' }
-      }
-
-      writeFileSync(result.filePath, zipContent)
-
-      console.log(`Backup created successfully: ${result.filePath}`)
+      console.log(`Backup created successfully: ${filePath}`)
       console.log(`Files included: ${totalFileCount}`)
       console.log(`Database size: ${metadata.database_size} bytes`)
 
-      // Oferecer opção de upload para R2 se configurado
-      let r2UploadResult = null
-      if (r2BackupService.isServiceConfigured()) {
-        try {
-          console.log('R2 is configured, offering upload option...')
-          // O upload será feito pelo frontend se o usuário escolher
-        } catch (error) {
-          console.warn('R2 check failed:', error)
-        }
-      }
+      // Verificar disponibilidade do cloud backup
+      const cloudAvailable = await cloudBackupService.isServiceAvailable()
 
       return { 
         success: true, 
-        filePath: result.filePath,
-        r2Available: r2BackupService.isServiceConfigured()
+        filePath,
+        r2Available: cloudAvailable
       }
     } catch (error) {
       console.error('Error creating backup:', error)
@@ -330,26 +310,13 @@ export class BackupService {
       let r2UploadResult = null
       try {
         console.log('Attempting backup upload to cloud...')
-        r2UploadResult = await r2BackupService.uploadBackupIfLicensed(filePath, fileName)
+        r2UploadResult = await cloudBackupService.uploadBackup(filePath, fileName)
         
         if (r2UploadResult.success) {
-          console.log(`✅ Backup uploaded to cloud: ${r2UploadResult.url}`)
+          console.log(`✅ Backup uploaded to cloud: ${r2UploadResult.backupId}`)
           
-          // Save cloud backup metadata to database
-          try {
-            const { database } = await import('../database/database')
-            await database.createCloudBackup({
-              cloudKey: r2UploadResult.key!,
-              fileName: fileName,
-              fileSize: zipContent.length,
-              uploadDate: new Date().toISOString(),
-              backupHash: metadata.hash,
-              status: 'uploaded'
-            })
-            console.log('Cloud backup metadata saved to database')
-          } catch (dbError) {
-            console.warn('Failed to save cloud backup metadata:', dbError)
-          }
+          // O SaaS já gerencia a persistência dos backups
+          console.log(`📁 Cloud backup saved with ID: ${r2UploadResult.backupId}`)
         } else {
           console.log(`⚠️ Cloud backup skipped: ${r2UploadResult.error}`)
         }

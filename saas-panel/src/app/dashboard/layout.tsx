@@ -10,6 +10,7 @@ import {
   TicketIcon, 
   CreditCardIcon, 
   CogIcon,
+  StarIcon,
   LogOut,
   Menu,
   X,
@@ -21,6 +22,7 @@ import { signOut } from 'next-auth/react'
 const navigation = [
   { name: 'Dashboard', href: '/dashboard', icon: HomeIcon },
   { name: 'Licenças', href: '/dashboard/licenses', icon: KeyIcon },
+  { name: 'Planos', href: '/dashboard/plans', icon: StarIcon },
   { name: 'Backups na Nuvem', href: '/dashboard/backups', icon: CloudIcon },
   { name: 'Chamados', href: '/dashboard/tickets', icon: TicketIcon },
   { name: 'Faturas', href: '/dashboard/billing', icon: CreditCardIcon },

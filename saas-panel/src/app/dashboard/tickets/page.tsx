@@ -178,23 +178,27 @@ export default function TicketsPage() {
   const [filterStatus, setFilterStatus] = useState('all')
   const [filterPriority, setFilterPriority] = useState('all')
 
-  const { data: tickets, isLoading } = useQuery({
+  const { data: ticketsData, isLoading } = useQuery({
     queryKey: ['tickets'],
     queryFn: async () => {
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 1000))
-      return mockTickets
+      const response = await fetch('/api/tickets')
+      if (!response.ok) {
+        throw new Error('Failed to fetch tickets')
+      }
+      return response.json()
     }
   })
 
+  const tickets = ticketsData?.tickets || []
+
   // Filter tickets based on search and filters
-  const filteredTickets = tickets?.filter(ticket => {
+  const filteredTickets = tickets?.filter((ticket: any) => {
     const matchesSearch = searchTerm === '' || 
-      ticket.subject.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      ticket.ticketNumber.toLowerCase().includes(searchTerm.toLowerCase())
+      ticket.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      ticket.id.toLowerCase().includes(searchTerm.toLowerCase())
     
-    const matchesStatus = filterStatus === 'all' || ticket.status === filterStatus
-    const matchesPriority = filterPriority === 'all' || ticket.priority === filterPriority
+    const matchesStatus = filterStatus === 'all' || ticket.status.toLowerCase() === filterStatus
+    const matchesPriority = filterPriority === 'all' || ticket.priority.toLowerCase() === filterPriority
     
     return matchesSearch && matchesStatus && matchesPriority
   })
@@ -281,7 +285,7 @@ export default function TicketsPage() {
 
       {/* Tickets list */}
       <div className="space-y-4">
-        {filteredTickets?.map((ticket) => (
+        {filteredTickets?.map((ticket: any) => (
           <Link key={ticket.id} href={`/dashboard/tickets/${ticket.id}`} className="block">
             <div className="card hover:shadow-md transition-shadow">
               <div className="flex items-start space-x-4">
@@ -294,16 +298,16 @@ export default function TicketsPage() {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center space-x-3 mb-2">
                     <h3 className="text-lg font-medium text-gray-900 truncate">
-                      {ticket.subject}
+                      {ticket.title}
                     </h3>
                     <span className="text-sm text-gray-500 font-mono">
-                      #{ticket.ticketNumber}
+                      #{ticket.id.slice(-8)}
                     </span>
-                    <span className={getStatusColor(ticket.status)}>
-                      {getStatusText(ticket.status)}
+                    <span className={getStatusColor(ticket.status.toLowerCase())}>
+                      {getStatusText(ticket.status.toLowerCase())}
                     </span>
-                    <span className={`badge ${getPriorityColor(ticket.priority)}`}>
-                      {getPriorityText(ticket.priority)}
+                    <span className={`badge ${getPriorityColor(ticket.priority.toLowerCase())}`}>
+                      {getPriorityText(ticket.priority.toLowerCase())}
                     </span>
                   </div>
                   
@@ -313,12 +317,8 @@ export default function TicketsPage() {
                   
                   <div className="flex items-center space-x-6 text-sm text-gray-500">
                     <div className="flex items-center">
-                      <UserIcon className="h-4 w-4 mr-1" />
-                      {ticket.assignedTo?.name || 'Não atribuído'}
-                    </div>
-                    <div className="flex items-center">
                       <MessageSquareIcon className="h-4 w-4 mr-1" />
-                      {ticket.messagesCount} mensagens
+                      {ticket.messages?.length || 0} mensagens
                     </div>
                     <div className="flex items-center">
                       <ClockIcon className="h-4 w-4 mr-1" />
@@ -326,27 +326,21 @@ export default function TicketsPage() {
                     </div>
                     <div className="flex items-center">
                       <span className="text-xs px-2 py-1 bg-gray-100 rounded">
-                        {getCategoryText(ticket.category)}
+                        {getCategoryText(ticket.category.toLowerCase())}
                       </span>
                     </div>
-                    {ticket.attachments.length > 0 && (
-                      <div className="flex items-center">
-                        <PaperclipIcon className="h-4 w-4 mr-1" />
-                        {ticket.attachments.length} anexos
-                      </div>
-                    )}
                   </div>
                   
-                  {ticket.lastMessage && (
+                  {ticket.messages && ticket.messages.length > 0 && (
                     <div className="mt-3 pt-3 border-t">
                       <div className="flex items-start space-x-2">
-                        <div className={`w-2 h-2 rounded-full mt-2 ${ticket.lastMessage.isFromSupport ? 'bg-primary-600' : 'bg-gray-400'}`}></div>
+                        <div className={`w-2 h-2 rounded-full mt-2 ${ticket.messages[0].isStaff ? 'bg-primary-600' : 'bg-gray-400'}`}></div>
                         <div className="flex-1">
                           <p className="text-sm text-gray-700 line-clamp-1">
                             <span className="font-medium">
-                              {ticket.lastMessage.isFromSupport ? ticket.assignedTo?.name : 'Você'}:
+                              {ticket.messages[0].isStaff ? 'Suporte' : 'Você'}:
                             </span>
-                            {' '}{ticket.lastMessage.content}
+                            {' '}{ticket.messages[0].content}
                           </p>
                         </div>
                       </div>

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { headers } from 'next/headers'
+import { prisma } from '@/lib/prisma'
 
 const r2Client = new S3Client({
   region: 'auto',
@@ -67,23 +68,86 @@ export async function POST(request: NextRequest) {
 }
 
 async function validateLicenseToken(token: string) {
-  return {
-    userId: 'user-123',
-    licenseKeyId: 'license-456'
+  try {
+    // Parse the license key format: MM-TYPE-ID
+    const keyParts = token.split('-')
+    if (keyParts.length !== 3 || keyParts[0] !== 'MM') {
+      console.log('Invalid license key format:', token.substring(0, 8) + '***')
+      return null
+    }
+
+    const licenseType = keyParts[1]
+    const licenseIdSuffix = keyParts[2].toLowerCase()
+
+    // Find license by type and ID suffix
+    const license = await prisma.license.findFirst({
+      where: {
+        status: 'ACTIVE',
+        type: licenseType as any,
+        id: {
+          endsWith: licenseIdSuffix
+        }
+      },
+      include: {
+        user: true,
+        activations: true
+      }
+    })
+
+    if (!license) {
+      console.log('License not found for key:', token.substring(0, 8) + '***')
+      return null
+    }
+
+    // Check if license has expired
+    if (new Date() > new Date(license.validUntil)) {
+      console.log('License expired for key:', token.substring(0, 8) + '***')
+      return null
+    }
+
+    return {
+      userId: license.userId,
+      licenseId: license.id,
+      email: license.user.email
+    }
+  } catch (error) {
+    console.error('Error validating license token:', error)
+    return null
   }
 }
 
 async function getBackupById(backupId: string) {
-  // Query cloud_backups table
-  return {
-    id: backupId,
-    userId: 'user-123',
-    cloudKey: 'backups/user-123/device-456/backup.mmosinal',
-    backupName: 'backup-2024-01-20.mmosinal',
-    fileSize: 1234567890
+  try {
+    const backup = await prisma.cloudBackup.findUnique({
+      where: { id: backupId }
+    })
+
+    if (!backup) {
+      return null
+    }
+
+    return {
+      id: backup.id,
+      userId: backup.userId,
+      cloudKey: backup.fileUrl,
+      backupName: backup.name,
+      fileSize: Number(backup.fileSize)
+    }
+  } catch (error) {
+    console.error('Error fetching backup:', error)
+    return null
   }
 }
 
 async function updateDownloadStats(backupId: string) {
-  // Update download_count and last_downloaded in cloud_backups table
+  try {
+    await prisma.cloudBackup.update({
+      where: { id: backupId },
+      data: {
+        updatedAt: new Date()
+      }
+    })
+  } catch (error) {
+    console.error('Error updating download stats:', error)
+  }
 }

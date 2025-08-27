@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS execution_log (
     schedule_id TEXT, -- pode ser NULL para sinais manuais
     executed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     song_played TEXT NOT NULL,
-    type TEXT NOT NULL CHECK(type IN ('scheduled', 'manual', 'hymn')),
+    type TEXT NOT NULL CHECK(type IN ('scheduled', 'manual', 'hymn', 'license_activation', 'login')),
+    details TEXT, -- informações adicionais como email do usuário, erro, etc.
     FOREIGN KEY (schedule_id) REFERENCES schedules (id)
 );
 

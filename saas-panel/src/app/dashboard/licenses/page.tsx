@@ -1,52 +1,21 @@
 'use client'
 
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { 
   KeyIcon, 
   PlusIcon, 
   EyeIcon, 
-  ComputerDesktopIcon,
+  MonitorIcon,
   CalendarIcon,
   ShieldCheckIcon,
-  ExclamationTriangleIcon
+  AlertTriangleIcon,
+  TrashIcon,
+  LoaderIcon
 } from 'lucide-react'
 import Link from 'next/link'
+import toast from 'react-hot-toast'
 
-// Mock data - will be replaced with API calls
-const mockLicenses = [
-  {
-    id: '1',
-    key: 'MM-PRO-2024-A1B2',
-    status: 'active',
-    type: 'professional',
-    activations: 1,
-    maxActivations: 3,
-    issuedAt: '2024-01-01T00:00:00Z',
-    expiresAt: '2024-12-31T23:59:59Z',
-    lastUsed: '2024-01-20T10:30:00Z',
-    devices: [
-      {
-        id: '1',
-        name: 'PC-Secretaria-01',
-        os: 'Windows 11',
-        lastSeen: '2024-01-20T10:30:00Z',
-        status: 'active'
-      }
-    ]
-  },
-  {
-    id: '2',
-    key: 'MM-STD-2024-C3D4',
-    status: 'expired',
-    type: 'standard',
-    activations: 0,
-    maxActivations: 1,
-    issuedAt: '2023-06-01T00:00:00Z',
-    expiresAt: '2024-01-15T23:59:59Z',
-    devices: []
-  }
-]
 
 const getStatusColor = (status: string) => {
   switch (status) {
@@ -76,10 +45,10 @@ const getStatusText = (status: string) => {
 
 const getTypeText = (type: string) => {
   switch (type) {
-    case 'professional':
-      return 'Profissional'
-    case 'standard':
-      return 'Padrão'
+    case 'basic':
+      return 'Básico'
+    case 'premium':
+      return 'Premium'
     case 'enterprise':
       return 'Empresarial'
     default:
@@ -87,17 +56,73 @@ const getTypeText = (type: string) => {
   }
 }
 
+async function deactivateDevice(activationId: string) {
+  const response = await fetch('/api/licenses/deactivate', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ activationId })
+  })
+  if (!response.ok) {
+    const error = await response.json()
+    throw new Error(error.error || 'Failed to deactivate device')
+  }
+  return response.json()
+}
+
 export default function LicensesPage() {
   const [selectedLicense, setSelectedLicense] = useState<string | null>(null)
+  const [confirmDeactivation, setConfirmDeactivation] = useState<{
+    show: boolean
+    deviceId: string
+    deviceName: string
+    activationId: string
+  }>({
+    show: false,
+    deviceId: '',
+    deviceName: '',
+    activationId: ''
+  })
+  
+  const queryClient = useQueryClient()
 
-  const { data: licenses, isLoading } = useQuery({
-    queryKey: ['licenses'],
-    queryFn: async () => {
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 1000))
-      return mockLicenses
+  const deactivateMutation = useMutation({
+    mutationFn: deactivateDevice,
+    onSuccess: (data) => {
+      toast.success(`Dispositivo "${data.deviceName}" foi desativado com sucesso!`)
+      queryClient.invalidateQueries({ queryKey: ['licenses'] })
+      setConfirmDeactivation({ show: false, deviceId: '', deviceName: '', activationId: '' })
+    },
+    onError: (error: any) => {
+      toast.error(error.message)
     }
   })
+
+  const handleDeactivateClick = (device: any) => {
+    setConfirmDeactivation({
+      show: true,
+      deviceId: device.deviceId,
+      deviceName: device.name,
+      activationId: device.id
+    })
+  }
+
+  const confirmDeactivationAction = () => {
+    deactivateMutation.mutate(confirmDeactivation.activationId)
+  }
+
+  const { data: licensesData, isLoading } = useQuery({
+    queryKey: ['licenses'],
+    queryFn: async () => {
+      const response = await fetch('/api/licenses')
+      if (!response.ok) {
+        throw new Error('Failed to fetch licenses')
+      }
+      return response.json()
+    }
+  })
+
+  const licenses = licensesData?.licenses || []
+  const stats = licensesData?.stats || {}
 
   if (isLoading) {
     return (
@@ -158,7 +183,7 @@ export default function LicensesPage() {
                     
                     <div className="mt-1 flex items-center space-x-6 text-sm text-gray-500">
                       <div className="flex items-center">
-                        <ComputerDesktopIcon className="h-4 w-4 mr-1" />
+                        <MonitorIcon className="h-4 w-4 mr-1" />
                         {license.activations}/{license.maxActivations} ativações
                       </div>
                       <div className="flex items-center">
@@ -178,7 +203,7 @@ export default function LicensesPage() {
                 {/* Warning for expired licenses */}
                 {license.status === 'expired' && (
                   <div className="mt-3 flex items-center p-3 bg-danger-50 rounded-md">
-                    <ExclamationTriangleIcon className="h-5 w-5 text-danger-600 mr-2" />
+                    <AlertTriangleIcon className="h-5 w-5 text-danger-600 mr-2" />
                     <span className="text-sm text-danger-700">
                       Esta licença expirou. Renove sua assinatura para continuar usando o MMOSinal.
                     </span>
@@ -193,16 +218,30 @@ export default function LicensesPage() {
                     </h4>
                     <div className="space-y-2">
                       {license.devices.map((device) => (
-                        <div key={device.id} className="flex items-center justify-between p-2 bg-gray-50 rounded">
-                          <div>
+                        <div key={device.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                          <div className="flex-1">
                             <p className="text-sm font-medium text-gray-900">
                               {device.name}
                             </p>
                             <p className="text-xs text-gray-500">
-                              {device.os} • Última conexão: {new Date(device.lastSeen).toLocaleDateString('pt-BR')}
+                              ID: {device.deviceId} • Última conexão: {new Date(device.lastSeen).toLocaleDateString('pt-BR')}
                             </p>
                           </div>
-                          <span className="badge-success">Ativo</span>
+                          <div className="flex items-center space-x-2">
+                            <span className="badge-success">Ativo</span>
+                            <button
+                              onClick={() => handleDeactivateClick(device)}
+                              disabled={deactivateMutation.isPending}
+                              className="btn-danger btn-sm"
+                              title="Desativar este dispositivo"
+                            >
+                              {deactivateMutation.isPending && confirmDeactivation.activationId === device.id ? (
+                                <LoaderIcon className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <TrashIcon className="h-3 w-3" />
+                              )}
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -277,6 +316,59 @@ export default function LicensesPage() {
               <PlusIcon className="h-4 w-4 mr-2" />
               Ativar Licença
             </Link>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Modal */}
+      {confirmDeactivation.show && (
+        <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
+          <div className="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
+            <div className="mt-3 text-center">
+              <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-red-100">
+                <TrashIcon className="h-6 w-6 text-red-600" />
+              </div>
+              <h3 className="text-lg font-medium text-gray-900 mt-4">
+                Desativar Dispositivo
+              </h3>
+              <div className="mt-2 px-7 py-3">
+                <p className="text-sm text-gray-500">
+                  Tem certeza que deseja desativar o dispositivo <strong>"{confirmDeactivation.deviceName}"</strong>?
+                </p>
+                <p className="text-xs text-gray-400 mt-2">
+                  ID: {confirmDeactivation.deviceId}
+                </p>
+                <p className="text-xs text-red-600 mt-2">
+                  Esta ação não pode ser desfeita. O dispositivo precisará ser ativado novamente para continuar usando o MMOSinal.
+                </p>
+              </div>
+              <div className="flex gap-3 px-7 py-3">
+                <button
+                  onClick={() => setConfirmDeactivation({ show: false, deviceId: '', deviceName: '', activationId: '' })}
+                  disabled={deactivateMutation.isPending}
+                  className="btn-secondary w-full"
+                >
+                  Cancelar
+                </button>
+                <button
+                  onClick={confirmDeactivationAction}
+                  disabled={deactivateMutation.isPending}
+                  className="btn-danger w-full"
+                >
+                  {deactivateMutation.isPending ? (
+                    <>
+                      <LoaderIcon className="h-4 w-4 mr-2 animate-spin" />
+                      Desativando...
+                    </>
+                  ) : (
+                    <>
+                      <TrashIcon className="h-4 w-4 mr-2" />
+                      Desativar
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

@@ -16,75 +16,27 @@ import {
 } from 'lucide-react'
 import { formatDistance } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
+import toast from 'react-hot-toast'
 
-// Mock data for user's cloud backups
-const mockBackups = [
-  {
-    id: '1',
-    backupName: 'backup-automatico-2024-01-20',
-    cloudKey: 'backups/user123/backup-automatico-2024-01-20.mmosinal',
-    fileSize: 2456789123, // bytes
-    backupHash: 'sha256:abcd1234...',
-    appVersion: '1.3.3',
-    deviceName: 'PC-Secretaria-01',
-    uploadDate: '2024-01-20T03:00:00Z',
-    retentionUntil: '2024-04-20T03:00:00Z',
-    status: 'uploaded',
-    downloadCount: 0,
-    lastDownloaded: null,
-    storageProvider: 'cloudflare_r2',
-    compressionRatio: 0.65
-  },
-  {
-    id: '2',
-    backupName: 'backup-manual-2024-01-15',
-    cloudKey: 'backups/user123/backup-manual-2024-01-15.mmosinal',
-    fileSize: 1987654321,
-    backupHash: 'sha256:efgh5678...',
-    appVersion: '1.3.2',
-    deviceName: 'PC-Secretaria-01',
-    uploadDate: '2024-01-15T14:30:00Z',
-    retentionUntil: '2024-04-15T14:30:00Z',
-    status: 'uploaded',
-    downloadCount: 2,
-    lastDownloaded: '2024-01-18T10:15:00Z',
-    storageProvider: 'cloudflare_r2',
-    compressionRatio: 0.72
-  },
-  {
-    id: '3',
-    backupName: 'backup-pre-atualizacao-2024-01-10',
-    cloudKey: 'backups/user123/backup-pre-atualizacao-2024-01-10.mmosinal',
-    fileSize: 1654321987,
-    backupHash: 'sha256:ijkl9012...',
-    appVersion: '1.3.1',
-    deviceName: 'PC-Secretaria-01',
-    uploadDate: '2024-01-10T09:45:00Z',
-    retentionUntil: '2024-04-10T09:45:00Z',
-    status: 'uploaded',
-    downloadCount: 1,
-    lastDownloaded: '2024-01-12T16:20:00Z',
-    storageProvider: 'cloudflare_r2',
-    compressionRatio: 0.68
-  }
-]
 
 const formatBytes = (bytes: number) => {
   const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB']
-  if (bytes === 0) return '0 Bytes'
+  if (bytes === 0) return '0'
   const i = Math.floor(Math.log(bytes) / Math.log(1024))
   return Math.round((bytes / Math.pow(1024, i)) * 100) / 100 + ' ' + sizes[i]
 }
 
 const getStatusColor = (status: string) => {
   switch (status) {
-    case 'uploaded':
+    case 'completed':
       return 'badge-success'
     case 'uploading':
       return 'badge-warning'
+    case 'pending':
+      return 'badge-secondary'
     case 'failed':
       return 'badge-danger'
-    case 'deleted':
+    case 'expired':
       return 'badge-gray'
     default:
       return 'badge-gray'
@@ -93,14 +45,16 @@ const getStatusColor = (status: string) => {
 
 const getStatusText = (status: string) => {
   switch (status) {
-    case 'uploaded':
+    case 'completed':
       return 'Disponível'
     case 'uploading':
       return 'Enviando'
+    case 'pending':
+      return 'Pendente'
     case 'failed':
       return 'Falhou'
-    case 'deleted':
-      return 'Excluído'
+    case 'expired':
+      return 'Expirado'
     default:
       return 'Desconhecido'
   }
@@ -110,14 +64,19 @@ export default function CloudBackupsPage() {
   const [selectedBackup, setSelectedBackup] = useState<string | null>(null)
   const [isRefreshing, setIsRefreshing] = useState(false)
 
-  const { data: backups, isLoading, refetch } = useQuery({
+  const { data: backupsData, isLoading, refetch } = useQuery({
     queryKey: ['cloud-backups'],
     queryFn: async () => {
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 1000))
-      return mockBackups
+      const response = await fetch('/api/backups')
+      if (!response.ok) {
+        throw new Error('Failed to fetch backups')
+      }
+      return response.json()
     }
   })
+
+  const backups = backupsData?.backups || []
+  const stats = backupsData?.stats || {}
 
   const handleRefresh = async () => {
     setIsRefreshing(true)
@@ -126,17 +85,53 @@ export default function CloudBackupsPage() {
   }
 
   const handleDownload = async (backupId: string) => {
-    // Implementation for downloading backup
-    console.log('Downloading backup:', backupId)
+    try {
+      const response = await fetch(`/api/backups/${backupId}/download`, {
+        method: 'POST'
+      })
+      
+      if (!response.ok) {
+        throw new Error('Failed to generate download URL')
+      }
+      
+      const data = await response.json()
+      
+      // Open download URL in new tab
+      window.open(data.downloadUrl, '_blank')
+      
+      toast.success('Download do backup iniciado com sucesso!')
+    } catch (error) {
+      console.error('Download error:', error)
+      toast.error('Não foi possível baixar o backup.')
+    }
   }
 
   const handleDelete = async (backupId: string) => {
-    // Implementation for deleting backup
-    console.log('Deleting backup:', backupId)
+    if (!confirm('Tem certeza que deseja excluir este backup? Esta ação não pode ser desfeita.')) {
+      return
+    }
+    
+    try {
+      const response = await fetch(`/api/backups/${backupId}`, {
+        method: 'DELETE'
+      })
+      
+      if (!response.ok) {
+        throw new Error('Failed to delete backup')
+      }
+      
+      toast.success('Backup excluído com sucesso!')
+      
+      // Refresh the list
+      refetch()
+    } catch (error) {
+      console.error('Delete error:', error)
+      toast.error('Não foi possível excluir o backup.')
+    }
   }
 
   // Calculate total storage used
-  const totalStorage = backups?.reduce((sum, backup) => sum + backup.fileSize, 0) || 0
+  const totalStorage = stats.totalSize || 0
   const storageLimit = 10 * 1024 * 1024 * 1024 // 10 GB in bytes
   const storageUsagePercent = (totalStorage / storageLimit) * 100
 
@@ -173,10 +168,6 @@ export default function CloudBackupsPage() {
           >
             <RefreshCwIcon className={`h-4 w-4 mr-2 ${isRefreshing ? 'animate-spin' : ''}`} />
             Atualizar
-          </button>
-          <button className="btn-primary">
-            <PlusIcon className="h-4 w-4 mr-2" />
-            Novo Backup
           </button>
         </div>
       </div>
@@ -227,10 +218,10 @@ export default function CloudBackupsPage() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center space-x-3">
                       <h3 className="text-lg font-medium text-gray-900 truncate">
-                        {backup.backupName}
+                        {backup.name}
                       </h3>
-                      <span className={getStatusColor(backup.status)}>
-                        {getStatusText(backup.status)}
+                      <span className={getStatusColor(backup.status.toLowerCase())}>
+                        {getStatusText(backup.status.toLowerCase())}
                       </span>
                     </div>
                     
@@ -241,16 +232,17 @@ export default function CloudBackupsPage() {
                       </div>
                       <div className="flex items-center">
                         <CalendarIcon className="h-4 w-4 mr-1" />
-                        {formatDistance(new Date(backup.uploadDate), new Date(), { addSuffix: true, locale: ptBR })}
+                        {formatDistance(new Date(backup.uploadedAt), new Date(), { addSuffix: true, locale: ptBR })}
                       </div>
-                      <div className="flex items-center">
-                        <ServerIcon className="h-4 w-4 mr-1" />
-                        {backup.deviceName}
-                      </div>
-                      {backup.downloadCount > 0 && (
+                      {backup.school && (
                         <div className="flex items-center">
-                          <DownloadIcon className="h-4 w-4 mr-1" />
-                          {backup.downloadCount} downloads
+                          <ServerIcon className="h-4 w-4 mr-1" />
+                          {backup.school}
+                        </div>
+                      )}
+                      {backup.description && (
+                        <div className="flex items-center text-gray-600">
+                          {backup.description}
                         </div>
                       )}
                     </div>
@@ -267,26 +259,34 @@ export default function CloudBackupsPage() {
                       </div>
                       <div>
                         <span className="font-medium text-gray-700">Taxa de Compressão:</span>
-                        <p className="text-gray-900">{(backup.compressionRatio * 100).toFixed(0)}%</p>
+                        <p className="text-gray-900">
+                          {backup.compressionRatio ? `${backup.compressionRatio.toFixed(1)}%` : 'N/A'}
+                        </p>
                       </div>
                       <div>
-                        <span className="font-medium text-gray-700">Hash SHA256:</span>
-                        <p className="text-gray-900 font-mono text-xs">{backup.backupHash}</p>
+                        <span className="font-medium text-gray-700">Hash do Backup:</span>
+                        <p className="text-gray-900 font-mono text-xs">
+                          {backup.backupHash || 'N/A'}
+                        </p>
                       </div>
                       <div>
                         <span className="font-medium text-gray-700">Data de Upload:</span>
-                        <p className="text-gray-900">{new Date(backup.uploadDate).toLocaleString('pt-BR')}</p>
+                        <p className="text-gray-900">
+                          {backup.uploadedAt ? new Date(backup.uploadedAt).toLocaleString('pt-BR') : 'N/A'}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="font-medium text-gray-700">Device ID:</span>
+                        <p className="text-gray-900 font-mono text-xs">
+                          {backup.deviceId || 'N/A'}
+                        </p>
                       </div>
                       <div>
                         <span className="font-medium text-gray-700">Retenção até:</span>
-                        <p className="text-gray-900">{new Date(backup.retentionUntil).toLocaleDateString('pt-BR')}</p>
+                        <p className="text-gray-900">
+                          {backup.retentionUntil ? new Date(backup.retentionUntil).toLocaleDateString('pt-BR') : 'N/A'}
+                        </p>
                       </div>
-                      {backup.lastDownloaded && (
-                        <div>
-                          <span className="font-medium text-gray-700">Último Download:</span>
-                          <p className="text-gray-900">{new Date(backup.lastDownloaded).toLocaleString('pt-BR')}</p>
-                        </div>
-                      )}
                     </div>
                   </div>
                 )}
@@ -325,12 +325,6 @@ export default function CloudBackupsPage() {
           <p className="mt-1 text-sm text-gray-500">
             Você ainda não possui backups armazenados na nuvem. Configure o backup automático no MMOSinal.
           </p>
-          <div className="mt-6">
-            <button className="btn-primary">
-              <PlusIcon className="h-4 w-4 mr-2" />
-              Configurar Backup Automático
-            </button>
-          </div>
         </div>
       )}
 

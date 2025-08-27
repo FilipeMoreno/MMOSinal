@@ -1,23 +1,30 @@
-import React from 'react'
-import { Shield, AlertTriangle, CheckCircle, Clock, Monitor, Smartphone } from 'lucide-react'
+import React, { useState } from 'react'
+import { Shield, AlertTriangle, CheckCircle, Clock, Monitor, Smartphone, RefreshCw, UserPlus } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Button } from './ui/button'
 import { Badge } from './ui/badge'
 import { LicenseStatus } from '../../shared/types'
+import { LoginLicenseDialog } from './LoginLicenseDialog'
 
 interface LicenseSettingsCardProps {
   licenseStatus: LicenseStatus | null
   deviceId: string
   onOpenActivation: () => void
   onDeactivateLicense: () => void
+  onSyncWithRemote: () => void
+  onLicenseUpdated: () => void
 }
 
 export function LicenseSettingsCard({ 
   licenseStatus, 
   deviceId, 
   onOpenActivation, 
-  onDeactivateLicense 
+  onDeactivateLicense,
+  onSyncWithRemote,
+  onLicenseUpdated 
 }: LicenseSettingsCardProps) {
+  const [syncing, setSyncing] = useState(false)
+  const [showLoginDialog, setShowLoginDialog] = useState(false)
   const getStatusIcon = () => {
     if (!licenseStatus) return <AlertTriangle className="h-5 w-5 text-gray-500" />
     
@@ -74,6 +81,7 @@ export function LicenseSettingsCard({
   }
 
   return (
+    <>
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
@@ -132,11 +140,35 @@ export function LicenseSettingsCard({
         <div className="space-y-3">
           <h4 className="font-medium">Ações</h4>
           <div className="flex flex-col gap-2">
+            {/* Sync button - always available (for both licensed users and to verify status) */}
+            <Button 
+              variant="outline" 
+              onClick={async () => {
+                setSyncing(true)
+                try {
+                  await onSyncWithRemote()
+                } finally {
+                  setSyncing(false)
+                }
+              }}
+              disabled={syncing}
+              className="w-full"
+            >
+              <RefreshCw className={`mr-2 h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+              {syncing ? 'Sincronizando...' : licenseStatus ? 'Sincronizar com SaaS' : 'Verificar Status da Licença'}
+            </Button>
+            
             {!licenseStatus || licenseStatus.needsActivation ? (
-              <Button onClick={onOpenActivation} className="w-full">
-                <Smartphone className="mr-2 h-4 w-4" />
-                Ativar Licença
-              </Button>
+              <>
+                <Button onClick={() => setShowLoginDialog(true)} className="w-full">
+                  <UserPlus className="mr-2 h-4 w-4" />
+                  Login e Ativar Licença
+                </Button>
+                <Button variant="outline" onClick={onOpenActivation} className="w-full">
+                  <Smartphone className="mr-2 h-4 w-4" />
+                  Ativação Tradicional
+                </Button>
+              </>
             ) : (
               <>
                 {licenseStatus.status === 'trial' && (
@@ -180,5 +212,14 @@ export function LicenseSettingsCard({
         </div>
       </CardContent>
     </Card>
-  )
-}
+
+    <LoginLicenseDialog
+      isOpen={showLoginDialog}
+      onClose={() => setShowLoginDialog(false)}
+      onLicenseActivated={(licenseData) => {
+        setShowLoginDialog(false)
+        onLicenseUpdated()
+      }}
+    />
+  </>
+)

@@ -168,6 +168,62 @@ function AppContent() {
     return () => clearInterval(interval)
   }, [needsSetup, licenseStatus, showLicenseDialog])
 
+  // Listen for license activation from protocol
+  React.useEffect(() => {
+    if (!window.electronAPI?.license) return
+
+    const handleActivationRequest = async (data: { activationToken: string }) => {
+      try {
+        console.log('🔑 Processing license activation from protocol...')
+        const result = await window.electronAPI.license.activateFromProtocol(data.activationToken)
+        
+        if (result.success) {
+          // Update local state
+          const newStatus = await window.electronAPI.license.getStatus()
+          setLicenseStatus(newStatus)
+          setIsLicensed(newStatus.licensed)
+          setShowLicenseDialog(false)
+          
+          // Show success message
+          setNotificationState({
+            show: true,
+            type: 'info',
+            title: 'Licença Ativada',
+            detail: 'Sua licença foi ativada com sucesso!'
+          })
+        } else {
+          setLicenseError(result.error || 'Erro na ativação da licença')
+        }
+      } catch (error) {
+        console.error('Error activating license from protocol:', error)
+        setLicenseError('Erro ao processar ativação da licença')
+      }
+    }
+
+    const handleLicenseUpdate = (status: any) => {
+      console.log('📋 License updated from SaaS sync')
+      setLicenseStatus(status)
+      setIsLicensed(status.licensed)
+      
+      // Show notification about license update
+      setNotificationState({
+        show: true,
+        type: 'info',
+        title: 'Licença Atualizada',
+        detail: 'Sua licença foi sincronizada com o painel SaaS'
+      })
+    }
+
+    // Register event listeners
+    const cleanupActivation = window.electronAPI.license.onActivationRequested(handleActivationRequest)
+    const cleanupUpdate = window.electronAPI.license.onLicenseUpdated(handleLicenseUpdate)
+
+    return () => {
+      cleanupActivation?.()
+      cleanupUpdate?.()
+    }
+  }, [])
+
   // Atualiza informações do próximo sinal
   React.useEffect(() => {
     if (needsSetup) return;

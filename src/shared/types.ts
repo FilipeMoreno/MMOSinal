@@ -37,7 +37,8 @@ export interface ExecutionLog {
   schedule_id?: string
   executed_at: string
   song_played: string
-  type: 'scheduled' | 'manual' | 'hymn'
+  type: 'scheduled' | 'manual' | 'hymn' | 'license_activation' | 'login'
+  details?: string
 }
 
 export interface Shortcut {

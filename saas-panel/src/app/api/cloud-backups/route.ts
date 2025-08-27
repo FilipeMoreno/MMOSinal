@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
+import { prisma } from '@/lib/prisma'
 
 export async function GET(request: NextRequest) {
   try {
@@ -23,13 +24,19 @@ export async function GET(request: NextRequest) {
     const storageLimit = await getUserStorageLimit(userInfo.userId)
 
     return NextResponse.json({
-      success: true,
-      backups,
-      storageInfo: {
-        used: totalStorage,
-        limit: storageLimit,
-        usagePercent: (totalStorage / storageLimit) * 100
-      }
+      backups: backups.map(backup => ({
+        id: backup.id,
+        fileName: backup.name,
+        fileSize: backup.fileSize,
+        uploadedAt: backup.uploadedAt,
+        expiresAt: backup.expiresAt,
+        downloadUrl: backup.downloadUrl,
+        status: backup.status.toLowerCase(),
+        backupHash: backup.backupHash
+      })),
+      totalCount: backups.length,
+      usedStorage: totalStorage,
+      storageLimit
     })
 
   } catch (error) {
@@ -88,39 +95,115 @@ export async function POST(request: NextRequest) {
 }
 
 async function validateLicenseToken(token: string) {
-  // Validate license token against database
-  // Return user info if valid
-  return {
-    userId: 'user-123',
-    licenseKeyId: 'license-456',
-    email: 'user@example.com'
+  try {
+    // Find license activation by key
+    const activation = await prisma.licenseActivation.findFirst({
+      where: {
+        license: {
+          key: token
+        }
+      },
+      include: {
+        license: {
+          include: {
+            user: true
+          }
+        }
+      }
+    })
+
+    if (!activation) {
+      return null
+    }
+
+    return {
+      userId: activation.license.userId,
+      licenseId: activation.license.id,
+      email: activation.license.user.email,
+      deviceId: activation.deviceId
+    }
+  } catch (error) {
+    console.error('Error validating license token:', error)
+    return null
   }
 }
 
 async function getUserBackups(userId: string) {
-  // Query cloud_backups table for user's backups
-  return [
-    {
-      id: '1',
-      backupName: 'backup-2024-01-20.mmosinal',
-      cloudKey: 'backups/user-123/device-456/backup-2024-01-20.mmosinal',
-      fileSize: 1234567890,
-      backupHash: 'sha256:abcd1234...',
-      uploadDate: '2024-01-20T10:30:00Z',
-      retentionUntil: '2024-04-20T10:30:00Z',
-      status: 'uploaded',
-      downloadCount: 0,
-      lastDownloaded: null
-    }
-  ]
+  try {
+    const backups = await prisma.cloudBackup.findMany({
+      where: {
+        userId,
+        status: {
+          not: 'DELETED'
+        }
+      },
+      orderBy: {
+        uploadedAt: 'desc'
+      }
+    })
+
+    return backups.map(backup => ({
+      id: backup.id,
+      name: backup.name,
+      fileSize: Number(backup.fileSize),
+      uploadedAt: backup.uploadedAt.toISOString(),
+      expiresAt: backup.expiresAt?.toISOString() || null,
+      downloadUrl: backup.fileUrl,
+      status: backup.status,
+      backupHash: null // Not stored in current schema
+    }))
+  } catch (error) {
+    console.error('Error fetching user backups:', error)
+    return []
+  }
 }
 
 async function getUserStorageLimit(userId: string): Promise<number> {
-  // Get user's storage limit based on subscription
-  return 10 * 1024 * 1024 * 1024 // 10GB
+  try {
+    // Get user's active license to determine storage limit
+    const license = await prisma.license.findFirst({
+      where: {
+        userId,
+        status: 'ACTIVE'
+      }
+    })
+
+    if (!license) {
+      return 1 * 1024 * 1024 * 1024 // 1GB for unlicensed users
+    }
+
+    // Different storage limits based on license type
+    const storageLimits = {
+      TRIAL: 2 * 1024 * 1024 * 1024,      // 2GB
+      BASIC: 5 * 1024 * 1024 * 1024,      // 5GB
+      PROFESSIONAL: 20 * 1024 * 1024 * 1024,  // 20GB
+      ENTERPRISE: 100 * 1024 * 1024 * 1024     // 100GB
+    }
+
+    return storageLimits[license.type as keyof typeof storageLimits] || storageLimits.BASIC
+  } catch (error) {
+    console.error('Error getting storage limit:', error)
+    return 1 * 1024 * 1024 * 1024 // 1GB fallback
+  }
 }
 
 async function createBackupRecord(data: any) {
-  // Insert into cloud_backups table
-  return 'backup-record-id'
+  try {
+    const backup = await prisma.cloudBackup.create({
+      data: {
+        userId: data.userId,
+        name: data.backupName,
+        description: `Legacy backup sync from ${data.deviceName}`,
+        fileUrl: data.cloudKey,
+        fileSize: BigInt(data.fileSize),
+        status: data.status === 'uploaded' ? 'UPLOADED' : 'PENDING',
+        expiresAt: new Date(data.retentionUntil)
+      }
+    })
+
+    return backup.id
+  } catch (error) {
+    console.error('Error creating backup record:', error)
+    throw error
+  }
 }

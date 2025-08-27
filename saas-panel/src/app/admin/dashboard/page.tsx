@@ -2,82 +2,66 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { 
-  UsersIcon, 
-  KeyIcon, 
-  CloudIcon, 
-  TicketIcon, 
-  CreditCardIcon,
-  TrendingUpIcon,
-  TrendingDownIcon,
-  AlertTriangleIcon,
-  CheckCircleIcon,
-  XCircleIcon
+  Users as UsersIcon, 
+  Key as KeyIcon, 
+  Cloud as CloudIcon, 
+  Ticket as TicketIcon, 
+  CreditCard as CreditCardIcon,
+  TrendingUp as TrendingUpIcon,
+  TrendingDown as TrendingDownIcon,
+  AlertTriangle as AlertTriangleIcon,
+  CheckCircle as CheckCircleIcon,
+  XCircle as XCircleIcon,
+  Settings,
 } from 'lucide-react'
 import Link from 'next/link'
 
-// Mock data for admin dashboard
-const mockStats = {
+interface AdminStats {
   users: {
-    total: 1234,
-    active: 1156,
-    trial: 324,
-    paid: 832,
-    growth: 12.5
-  },
-  licenses: {
-    total: 2456,
-    active: 2134,
-    expired: 234,
-    expiringSoon: 88,
-    growth: 8.3
-  },
-  revenue: {
-    monthly: 24567.89,
-    growth: 15.2,
-    mrr: 24567.89
-  },
-  support: {
-    openTickets: 23,
-    resolvedToday: 15,
-    avgResponseTime: '2.3h'
-  },
-  system: {
-    uptime: 99.9,
-    backups: 1245,
-    storageUsed: '2.4 TB'
+    total: number
+    active: number
+    trial: number
+    paid: number
+    growth: number
   }
+  licenses: {
+    total: number
+    active: number
+    expired: number
+    expiringSoon: number
+    growth: number
+  }
+  revenue: {
+    monthly: number
+    growth: number
+    mrr: number
+  }
+  support: {
+    openTickets: number
+    resolvedToday: number
+    avgResponseTime: string
+  }
+  system: {
+    uptime: number
+    backups: number
+    storageUsed: string
+  }
+  recentActivity: Array<{
+    id: string
+    type: string
+    message: string
+    timestamp: string
+    severity: string
+  }>
 }
 
-const mockRecentActivity = [
-  {
-    id: '1',
-    type: 'user_signup',
-    message: 'Novo usuário registrado: joao@empresa.com',
-    timestamp: '2024-01-20T10:30:00Z',
-    severity: 'info'
-  },
-  {
-    id: '2',
-    type: 'license_expired',
-    message: '5 licenças expiraram hoje',
-    timestamp: '2024-01-20T09:15:00Z',
-    severity: 'warning'
-  },
-  {
-    id: '3',
-    type: 'payment_received',
-    message: 'Pagamento recebido: R$ 299,90',
-    timestamp: '2024-01-20T08:45:00Z',
-    severity: 'success'
-  },
-  {
-    id: '4',
-    type: 'support_ticket',
-    message: 'Novo chamado urgente aberto',
-    timestamp: '2024-01-20T08:20:00Z',
-    severity: 'error'
+const fetchAdminStats = async (): Promise<AdminStats> => {
+  const response = await fetch('/api/admin/stats')
+  if (!response.ok) {
+    throw new Error('Failed to fetch admin stats')
   }
-]
+  return response.json()
+}
 
 const getSeverityColor = (severity: string) => {
   switch (severity) {
@@ -106,41 +90,71 @@ const getSeverityIcon = (severity: string) => {
 }
 
 export default function AdminDashboardPage() {
+  const { data: stats, isLoading, error } = useQuery({
+    queryKey: ['admin-stats'],
+    queryFn: fetchAdminStats,
+    refetchInterval: 30000 // Refetch every 30 seconds
+  })
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center min-h-96">
+        <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-primary-600"></div>
+      </div>
+    )
+  }
+
+  if (error) {
+    return (
+      <div className="text-center py-12">
+        <div className="text-danger-600 mb-4">Erro ao carregar dados do dashboard</div>
+        <button 
+          onClick={() => window.location.reload()} 
+          className="btn-primary"
+        >
+          Tentar novamente
+        </button>
+      </div>
+    )
+  }
+
+  if (!stats) return null
+
   const mainStats = [
     {
       name: 'Usuários Totais',
-      value: mockStats.users.total.toLocaleString(),
-      subValue: `${mockStats.users.active} ativos`,
+      value: stats.users.total.toLocaleString(),
+      subValue: `${stats.users.active} ativos`,
       icon: UsersIcon,
       color: 'text-primary-600',
       bgColor: 'bg-primary-100',
-      growth: mockStats.users.growth,
+      growth: stats.users.growth,
       href: '/admin/users'
     },
     {
       name: 'Licenças',
-      value: mockStats.licenses.total.toLocaleString(),
-      subValue: `${mockStats.licenses.active} ativas`,
+      value: stats.licenses.total.toLocaleString(),
+      subValue: `${stats.licenses.active} ativas`,
       icon: KeyIcon,
       color: 'text-success-600',
       bgColor: 'bg-success-100',
-      growth: mockStats.licenses.growth,
+      growth: stats.licenses.growth,
       href: '/admin/licenses'
     },
     {
       name: 'Receita Mensal',
-      value: `R$ ${mockStats.revenue.monthly.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
+      value: `R$ ${stats.revenue.monthly.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
       subValue: 'MRR',
       icon: CreditCardIcon,
       color: 'text-warning-600',
       bgColor: 'bg-warning-100',
-      growth: mockStats.revenue.growth,
+      growth: stats.revenue.growth,
       href: '/admin/payments'
     },
     {
       name: 'Chamados Abertos',
-      value: mockStats.support.openTickets.toString(),
-      subValue: `${mockStats.support.resolvedToday} resolvidos hoje`,
+      value: stats.support.openTickets.toString(),
+      subValue: `${stats.support.resolvedToday} resolvidos hoje`,
       icon: TicketIcon,
       color: 'text-danger-600',
       bgColor: 'bg-danger-100',
@@ -205,15 +219,15 @@ export default function AdminDashboardPage() {
           <div className="space-y-3">
             <div className="flex justify-between">
               <span className="text-sm text-gray-600">Uptime</span>
-              <span className="text-sm font-medium text-success-600">{mockStats.system.uptime}%</span>
+              <span className="text-sm font-medium text-success-600">{stats.system.uptime}%</span>
             </div>
             <div className="flex justify-between">
               <span className="text-sm text-gray-600">Backups na Nuvem</span>
-              <span className="text-sm font-medium text-gray-900">{mockStats.system.backups}</span>
+              <span className="text-sm font-medium text-gray-900">{stats.system.backups}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-sm text-gray-600">Armazenamento Usado</span>
-              <span className="text-sm font-medium text-gray-900">{mockStats.system.storageUsed}</span>
+              <span className="text-sm font-medium text-gray-900">{stats.system.storageUsed}</span>
             </div>
           </div>
         </div>
@@ -224,11 +238,11 @@ export default function AdminDashboardPage() {
           <div className="space-y-3">
             <div className="flex justify-between">
               <span className="text-sm text-gray-600">Expirando em 30 dias</span>
-              <span className="text-sm font-medium text-warning-600">{mockStats.licenses.expiringSoon}</span>
+              <span className="text-sm font-medium text-warning-600">{stats.licenses.expiringSoon}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-sm text-gray-600">Já Expiradas</span>
-              <span className="text-sm font-medium text-danger-600">{mockStats.licenses.expired}</span>
+              <span className="text-sm font-medium text-danger-600">{stats.licenses.expired}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-sm text-gray-600">Taxa de Renovação</span>
@@ -236,7 +250,7 @@ export default function AdminDashboardPage() {
             </div>
           </div>
           <div className="mt-4">
-            <Link href="/admin/licenses?filter=expiring" className="btn-primary btn-sm w-full">
+            <Link href="/admin/licenses?status=expiring" className="btn-primary btn-sm w-full">
               Gerenciar Expirações
             </Link>
           </div>
@@ -248,7 +262,7 @@ export default function AdminDashboardPage() {
           <div className="space-y-3">
             <div className="flex justify-between">
               <span className="text-sm text-gray-600">Tempo Médio de Resposta</span>
-              <span className="text-sm font-medium text-gray-900">{mockStats.support.avgResponseTime}</span>
+              <span className="text-sm font-medium text-gray-900">{stats.support.avgResponseTime}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-sm text-gray-600">Satisfação do Cliente</span>
@@ -278,7 +292,7 @@ export default function AdminDashboardPage() {
             </Link>
           </div>
           <div className="space-y-3">
-            {mockRecentActivity.map((activity) => {
+            {stats.recentActivity.map((activity) => {
               const SeverityIcon = getSeverityIcon(activity.severity)
               return (
                 <div key={activity.id} className="flex items-start space-x-3">
@@ -303,7 +317,7 @@ export default function AdminDashboardPage() {
               <AlertTriangleIcon className="h-5 w-5 text-warning-600 mr-3" />
               <div className="flex-1">
                 <p className="text-sm font-medium text-warning-800">
-                  88 licenças expirando em 30 dias
+                  {stats.licenses.expiringSoon} licenças expirando em 30 dias
                 </p>
                 <p className="text-xs text-warning-600">
                   Contate os usuários para renovação
@@ -355,7 +369,7 @@ export default function AdminDashboardPage() {
             Gerar Relatório
           </Link>
           <Link href="/admin/settings" className="btn-secondary">
-            <CogIcon className="h-4 w-4 mr-2" />
+            <Settings className="h-4 w-4 mr-2" />
             Configurações
           </Link>
         </div>

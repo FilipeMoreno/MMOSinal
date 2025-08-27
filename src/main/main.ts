@@ -11,7 +11,7 @@ import { UpdateService } from './services/updateService'
 import { timeService } from './services/timeService'
 import { ErrorLogger, createError, ERROR_CODES } from '../shared/errorCodes'
 import { loggingService } from './services/loggingService'
-import { r2BackupService } from './services/r2BackupService'
+import { cloudBackupService } from './services/cloudBackupService'
 import { licenseService } from './services/licenseService'
 
 
@@ -32,6 +32,14 @@ protocol.registerSchemesAsPrivileged([
       secure: true,
       supportFetchAPI: true,
       corsEnabled: true
+    }
+  },
+  {
+    scheme: 'mmosinal',
+    privileges: {
+      secure: true,
+      standard: true,
+      supportFetchAPI: false
     }
   }
 ])
@@ -419,6 +427,44 @@ const createWindow = (): void => {
   })
 }
 
+// License synchronization polling
+let licenseSyncInterval: NodeJS.Timeout | null = null
+
+const startLicenseSyncPolling = () => {
+  // Clear existing interval
+  if (licenseSyncInterval) {
+    clearInterval(licenseSyncInterval)
+  }
+
+  // Start polling every 5 minutes
+  licenseSyncInterval = setInterval(async () => {
+    try {
+      const syncResult = await licenseService.syncWithRemote()
+      
+      if (syncResult.updated) {
+        console.log('📋 License updated from SaaS')
+        
+        // Notify renderer process about license update
+        if (mainWindow) {
+          mainWindow.webContents.send('license-updated', licenseService.getStatus())
+        }
+      }
+    } catch (error) {
+      console.error('License sync error:', error)
+    }
+  }, 5 * 60 * 1000) // 5 minutes
+
+  console.log('🔄 License synchronization polling started (5 minute interval)')
+}
+
+const stopLicenseSyncPolling = () => {
+  if (licenseSyncInterval) {
+    clearInterval(licenseSyncInterval)
+    licenseSyncInterval = null
+    console.log('🛑 License synchronization polling stopped')
+  }
+}
+
 // Verificação de instância única
 const gotTheLock = app.requestSingleInstanceLock()
 
@@ -487,6 +533,38 @@ if (!gotTheLock) {
     }
   })
 
+  // Register custom protocol for license activation
+  protocol.registerStringProtocol('mmosinal', (request, callback) => {
+    try {
+      const url = new URL(request.url)
+      console.log('🔑 Received license activation URL:', request.url)
+      
+      if (url.pathname === '/activate-license') {
+        const activationToken = url.searchParams.get('token')
+        if (activationToken) {
+          // Send activation token to renderer process
+          if (mainWindow) {
+            mainWindow.webContents.send('license-activation-requested', { activationToken })
+            
+            // Bring window to focus
+            if (mainWindow.isMinimized()) mainWindow.restore()
+            mainWindow.show()
+            mainWindow.focus()
+          }
+          
+          callback('License activation received')
+        } else {
+          callback('Missing activation token')
+        }
+      } else {
+        callback('Unknown action')
+      }
+    } catch (error) {
+      console.error('Error handling license protocol:', error)
+      callback('Error processing request')
+    }
+  })
+
   // Initialize logging service first
   try {
     await loggingService.initialize()
@@ -532,6 +610,9 @@ if (!gotTheLock) {
   try {
     await licenseService.initialize()
     console.log('License service initialized successfully')
+    
+    // Start license synchronization polling
+    startLicenseSyncPolling()
   } catch (error) {
     console.error('Failed to initialize license service:', error)
   }
@@ -605,11 +686,12 @@ app.on('before-quit', async (event) => {
   }, 3000) // 3 segundos máximo para cleanup
   
   try {
-    // 1. Stop tray updates imediatamente
+    // 1. Stop tray updates e license sync imediatamente
     if (trayUpdateInterval) {
       clearInterval(trayUpdateInterval)
       trayUpdateInterval = null
     }
+    stopLicenseSyncPolling()
     if (tray) {
       tray.destroy()
       tray = null
@@ -1436,6 +1518,35 @@ ipcMain.handle('backup-create', async () => {
   const result = await backupService.createBackup()
   if (result.success) {
     await loggingService.info('Manual backup created successfully', 'BACKUP_SERVICE', { filePath: result.filePath })
+    
+    // Try to upload to cloud if available
+    try {
+      if (await cloudBackupService.isServiceAvailable()) {
+        await loggingService.info('Uploading manual backup to cloud', 'CLOUD_BACKUP')
+        
+        // Progress callback for cloud upload
+        const progressCallback = (progress: number) => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('cloud-backup-upload-progress', {
+              progress,
+              fileName: 'Manual Backup'
+            })
+          }
+        }
+
+        const cloudResult = await cloudBackupService.uploadBackup(result.filePath!, 'Manual Backup', progressCallback)
+        if (cloudResult.success) {
+          await loggingService.info('Manual backup uploaded to cloud successfully', 'CLOUD_BACKUP', { 
+            backupId: cloudResult.backupId,
+            fileName: cloudResult.fileName 
+          })
+        } else {
+          await loggingService.error('Failed to upload manual backup to cloud', 'CLOUD_BACKUP', { error: cloudResult.error })
+        }
+      }
+    } catch (cloudError) {
+      await loggingService.error('Error attempting cloud backup upload', 'CLOUD_BACKUP', { error: cloudError })
+    }
   } else {
     await loggingService.error('Manual backup failed', 'BACKUP_SERVICE', { error: result.error })
   }
@@ -1447,6 +1558,36 @@ ipcMain.handle('backup-create-auto', async () => {
   const result = await backupService.createAutoBackup()
   if (result.success) {
     await loggingService.info('Auto backup created successfully', 'BACKUP_SERVICE', { filePath: result.filePath })
+    
+    // Try to upload to cloud if available
+    try {
+      if (await cloudBackupService.isServiceAvailable()) {
+        await loggingService.info('Uploading auto backup to cloud', 'CLOUD_BACKUP')
+        
+        // Progress callback for cloud upload (auto backups run in background, less verbose)
+        const progressCallback = (progress: number) => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('cloud-backup-upload-progress', {
+              progress,
+              fileName: 'Auto Backup',
+              isBackground: true
+            })
+          }
+        }
+
+        const cloudResult = await cloudBackupService.uploadBackup(result.filePath!, 'Auto Backup', progressCallback)
+        if (cloudResult.success) {
+          await loggingService.info('Auto backup uploaded to cloud successfully', 'CLOUD_BACKUP', { 
+            backupId: cloudResult.backupId,
+            fileName: cloudResult.fileName 
+          })
+        } else {
+          await loggingService.error('Failed to upload auto backup to cloud', 'CLOUD_BACKUP', { error: cloudResult.error })
+        }
+      }
+    } catch (cloudError) {
+      await loggingService.error('Error attempting cloud backup upload', 'CLOUD_BACKUP', { error: cloudError })
+    }
   } else {
     await loggingService.error('Auto backup failed', 'BACKUP_SERVICE', { error: result.error })
   }
@@ -1598,10 +1739,10 @@ ipcMain.handle('logging-update-config', (_, config: any) => {
   return { success: true }
 })
 
-// R2 Backup operations
-ipcMain.handle('r2-configure', async (_, config: any) => {
+// Cloud Backup operations (via SaaS)
+ipcMain.handle('cloud-backup-test-connection', async () => {
   try {
-    const success = await r2BackupService.configure(config)
+    const success = await cloudBackupService.testConnection()
     return { success }
   } catch (error) {
     return { 
@@ -1611,21 +1752,19 @@ ipcMain.handle('r2-configure', async (_, config: any) => {
   }
 })
 
-ipcMain.handle('r2-test-connection', async () => {
+ipcMain.handle('cloud-backup-upload', async (event, filePath: string, customName?: string) => {
   try {
-    const success = await r2BackupService.testConnection()
-    return { success }
-  } catch (error) {
-    return { 
-      success: false, 
-      error: error instanceof Error ? error.message : 'Unknown error' 
+    // Progress callback to send updates to renderer
+    const progressCallback = (progress: number) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('cloud-backup-upload-progress', {
+          progress,
+          fileName: customName || require('path').basename(filePath)
+        })
+      }
     }
-  }
-})
 
-ipcMain.handle('r2-upload-backup', async (_, filePath: string, customName?: string) => {
-  try {
-    return await r2BackupService.uploadBackup(filePath, customName)
+    return await cloudBackupService.uploadBackup(filePath, customName, progressCallback)
   } catch (error) {
     return { 
       success: false, 
@@ -1635,17 +1774,17 @@ ipcMain.handle('r2-upload-backup', async (_, filePath: string, customName?: stri
   }
 })
 
-ipcMain.handle('r2-list-backups', async () => {
+ipcMain.handle('cloud-backup-list', async () => {
   try {
-    return await r2BackupService.listBackups()
+    return await cloudBackupService.listBackups()
   } catch (error) {
     throw error
   }
 })
 
-ipcMain.handle('r2-download-backup', async (_, key: string, destinationPath: string) => {
+ipcMain.handle('cloud-backup-download', async (_, backupId: string, destinationPath: string) => {
   try {
-    const success = await r2BackupService.downloadBackup(key, destinationPath)
+    const success = await cloudBackupService.downloadBackup(backupId, destinationPath)
     return { success }
   } catch (error) {
     return { 
@@ -1655,9 +1794,9 @@ ipcMain.handle('r2-download-backup', async (_, key: string, destinationPath: str
   }
 })
 
-ipcMain.handle('r2-delete-backup', async (_, key: string) => {
+ipcMain.handle('cloud-backup-delete', async (_, backupId: string) => {
   try {
-    const success = await r2BackupService.deleteBackup(key)
+    const success = await cloudBackupService.deleteBackup(backupId)
     return { success }
   } catch (error) {
     return { 
@@ -1667,107 +1806,83 @@ ipcMain.handle('r2-delete-backup', async (_, key: string) => {
   }
 })
 
-ipcMain.handle('r2-get-configuration', async () => {
-  return await r2BackupService.getConfiguration()
-})
-
-ipcMain.handle('r2-is-configured', () => {
-  return r2BackupService.isServiceConfigured()
-})
-
-ipcMain.handle('r2-clear-configuration', async () => {
+ipcMain.handle('cloud-backup-storage-info', async () => {
   try {
-    await r2BackupService.clearConfiguration()
-    return { success: true }
+    return await cloudBackupService.getStorageInfo()
   } catch (error) {
-    return { 
-      success: false, 
-      error: error instanceof Error ? error.message : 'Unknown error' 
+    return { used: 0, limit: 0, backupCount: 0 }
+  }
+})
+
+ipcMain.handle('cloud-backup-is-available', async () => {
+  return await cloudBackupService.isServiceAvailable()
+})
+
+ipcMain.handle('cloud-backup-test', async () => {
+  try {
+    // Check if service is available
+    const isAvailable = await cloudBackupService.isServiceAvailable()
+    if (!isAvailable) {
+      return {
+        success: false,
+        error: 'Cloud backup service not available - requires active license'
+      }
     }
-  }
-})
 
-// Cloud backup operations
-ipcMain.handle('cloud-backup-list', () => {
-  try {
-    return database.getAllCloudBackups()
-  } catch (error) {
-    console.error('Error getting cloud backups:', error)
-    return []
-  }
-})
-
-ipcMain.handle('cloud-backup-delete', async (_, cloudKey: string) => {
-  try {
-    // Delete from R2
-    const r2Result = await r2BackupService.deleteBackup(cloudKey)
+    // Create a temporary backup for testing
+    await loggingService.info('Creating test backup for cloud upload', 'CLOUD_BACKUP')
+    const localResult = await backupService.createBackup()
     
-    // Update database record
-    if (r2Result) {
-      database.updateCloudBackupStatus(cloudKey, 'deleted')
+    if (!localResult.success || !localResult.filePath) {
+      return {
+        success: false,
+        error: 'Failed to create local backup for testing'
+      }
     }
-    
-    return { success: r2Result }
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Unknown error'
-    }
-  }
-})
 
-ipcMain.handle('cloud-backup-download', async (_, cloudKey: string, destinationPath: string) => {
-  try {
-    const success = await r2BackupService.downloadBackup(cloudKey, destinationPath)
-    return { success }
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Unknown error'
-    }
-  }
-})
-
-ipcMain.handle('cloud-backup-sync', async () => {
-  try {
-    // Sync local database with R2 cloud backups
-    const cloudBackups = await r2BackupService.listBackups()
-    const localBackups = database.getAllCloudBackups()
+    // Upload to cloud with progress tracking
+    await loggingService.info('Uploading test backup to cloud', 'CLOUD_BACKUP')
     
-    // Find backups that exist in cloud but not in local database
-    for (const cloudBackup of cloudBackups) {
-      const localBackup = localBackups.find(lb => lb.cloud_key === cloudBackup.key)
-      
-      if (!localBackup) {
-        // Add missing cloud backup to local database
-        database.createCloudBackup({
-          cloudKey: cloudBackup.key,
-          fileName: cloudBackup.key.split('/').pop() || cloudBackup.key,
-          fileSize: cloudBackup.size,
-          uploadDate: cloudBackup.lastModified.toISOString(),
-          backupHash: 'unknown',
-          status: 'uploaded'
+    // Progress callback for test backup
+    const progressCallback = (progress: number) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('cloud-backup-upload-progress', {
+          progress,
+          fileName: 'Test Backup',
+          isTest: true
         })
       }
     }
+
+    const cloudResult = await cloudBackupService.uploadBackup(localResult.filePath, 'Test Backup', progressCallback)
     
-    // Mark local backups as deleted if they don't exist in cloud
-    for (const localBackup of localBackups) {
-      const cloudBackup = cloudBackups.find(cb => cb.key === localBackup.cloud_key)
-      
-      if (!cloudBackup && localBackup.status === 'uploaded') {
-        database.updateCloudBackupStatus(localBackup.cloud_key, 'deleted', 'File not found in cloud')
-      }
+    if (cloudResult.success) {
+      await loggingService.info('Test backup uploaded to cloud successfully', 'CLOUD_BACKUP', { 
+        backupId: cloudResult.backupId,
+        fileName: cloudResult.fileName,
+        fileSize: cloudResult.fileSize
+      })
+    } else {
+      await loggingService.error('Test backup upload failed', 'CLOUD_BACKUP', { error: cloudResult.error })
     }
-    
-    return { success: true }
-  } catch (error) {
+
     return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Unknown error'
+      success: cloudResult.success,
+      error: cloudResult.error,
+      backupId: cloudResult.backupId,
+      fileName: cloudResult.fileName,
+      fileSize: cloudResult.fileSize,
+      uploadedAt: cloudResult.uploadedAt
+    }
+  } catch (error) {
+    await loggingService.error('Error during cloud backup test', 'CLOUD_BACKUP', { error })
+    return { 
+      success: false, 
+      error: error instanceof Error ? error.message : 'Unknown error' 
     }
   }
 })
+
 
 // License operations
 ipcMain.handle('license-get-status', () => {
@@ -1794,15 +1909,7 @@ ipcMain.handle('license-activate', async (_, activationToken: string) => {
   try {
     const result = await licenseService.activateLicense(activationToken)
     
-    // If license activated successfully and we got R2 config, configure R2 service
-    if (result.success && result.r2Config) {
-      try {
-        await r2BackupService.configure(result.r2Config)
-        console.log('R2 backup service configured automatically after license activation')
-      } catch (error) {
-        console.warn('Failed to configure R2 after license activation:', error)
-      }
-    }
+    // License activated successfully - cloud backup service will be automatically available
     
     return result
   } catch (error) {
@@ -1825,16 +1932,23 @@ ipcMain.handle('license-validate', async () => {
   }
 })
 
+ipcMain.handle('license-force-validation', async () => {
+  try {
+    const result = await licenseService.forceValidation()
+    return result
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error'
+    }
+  }
+})
+
 ipcMain.handle('license-deactivate', async () => {
   try {
     await licenseService.deactivateLicense()
     
-    // Clear R2 configuration when license is deactivated
-    try {
-      await r2BackupService.clearConfiguration()
-    } catch (error) {
-      console.warn('Failed to clear R2 config after license deactivation:', error)
-    }
+    // License deactivated - cloud backup service will be automatically disabled
     
     return { success: true }
   } catch (error) {
@@ -1849,21 +1963,14 @@ ipcMain.handle('license-get-device-id', () => {
   return licenseService.getDeviceId()
 })
 
-ipcMain.handle('license-get-r2-config', async () => {
-  try {
-    const config = await licenseService.getR2BackupConfig()
-    return { success: true, config }
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Unknown error'
-    }
-  }
-})
 
 // Additional SaaS integration handlers
 ipcMain.handle('license-get-info', () => {
   return licenseService.getLicenseInfo()
+})
+
+ipcMain.handle('license-get-user-account', () => {
+  return licenseService.getUserAccount()
 })
 
 ipcMain.handle('license-open-saas-dashboard', async () => {
@@ -1887,5 +1994,116 @@ ipcMain.handle('license-open-support-ticket', async (_, subject?: string, catego
       success: false,
       error: error instanceof Error ? error.message : 'Unknown error'
     }
+  }
+})
+
+// License synchronization handlers
+ipcMain.handle('license-sync-with-remote', async () => {
+  try {
+    const result = await licenseService.syncWithRemote()
+    return result
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error'
+    }
+  }
+})
+
+ipcMain.handle('license-check-remote-status', async () => {
+  try {
+    const result = await licenseService.checkRemoteLicenseStatus()
+    return result
+  } catch (error) {
+    return {
+      hasUpdates: false,
+      error: error instanceof Error ? error.message : 'Unknown error'
+    }
+  }
+})
+
+// Handle license activation from protocol
+ipcMain.handle('license-activate-from-protocol', async (_, activationToken: string) => {
+  try {
+    const result = await licenseService.activateLicense(activationToken)
+    
+    if (result.success) {
+      // Force immediate sync after activation
+      await licenseService.syncWithRemote()
+    }
+    
+    return result
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error'
+    }
+  }
+})
+
+// Handle license activation with credentials (new integrated flow)
+ipcMain.handle('license-activate-with-credentials', async (_, credentials: {
+  email: string;
+  password: string;
+  licenseKey?: string;
+  deviceId?: string;
+}) => {
+  try {
+    const result = await licenseService.activateLicenseWithCredentials(credentials)
+    
+    if (result.success) {
+      // Force immediate sync after activation
+      await licenseService.syncWithRemote()
+    }
+    
+    return result
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error'
+    }
+  }
+})
+
+// Handle fetch requests from renderer (for SaaS API calls)
+ipcMain.handle('fetch', async (_, url: string, options: any) => {
+  try {
+    const fetch = require('node-fetch')
+    const response = await fetch(url, options)
+    
+    let data = null
+    const contentType = response.headers.get('content-type') || ''
+    
+    if (contentType.includes('application/json')) {
+      try {
+        data = await response.json()
+      } catch (jsonError) {
+        console.warn('Failed to parse JSON response:', jsonError)
+        data = await response.text()
+      }
+    } else {
+      // For non-JSON responses (HTML, text, etc.)
+      data = await response.text()
+    }
+    
+    return {
+      ok: response.ok,
+      status: response.status,
+      statusText: response.statusText,
+      data: data,
+      headers: Object.fromEntries(response.headers.entries())
+    }
+  } catch (error) {
+    console.error('Fetch error:', error)
+    throw error
+  }
+})
+
+// Handle getting SaaS API URL
+ipcMain.handle('license-get-saas-api-url', async () => {
+  try {
+    return licenseService.getSaasApiUrl()
+  } catch (error) {
+    return ''
   }
 })

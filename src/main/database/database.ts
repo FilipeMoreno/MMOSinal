@@ -62,6 +62,9 @@ export class DatabaseManager {
       // Migração 3: Criar tabela de atalhos configuráveis
       this.createShortcutsTable()
       
+      // Migração 4: Adicionar coluna details à tabela execution_log
+      this.addDetailsColumnToExecutionLog()
+      
     } catch (error: any) {
       ErrorLogger.warning('Error running migrations', { error: error.message }, 'DatabaseManager.runMigrations')
       // Não lance erro para não quebrar a inicialização
@@ -654,6 +657,52 @@ export class DatabaseManager {
     }
   }
 
+  private addDetailsColumnToExecutionLog(): void {
+    try {
+      // Verifica se a coluna details já existe
+      const hasColumn = this.checkColumnExists('execution_log', 'details')
+      if (hasColumn) {
+        ErrorLogger.success('details column already exists in execution_log table', null, 'DatabaseManager.addDetailsColumnToExecutionLog')
+        return
+      }
+
+      // Adiciona a coluna details
+      this.db.exec('ALTER TABLE execution_log ADD COLUMN details TEXT')
+      
+      // Atualiza a constraint para incluir os novos tipos
+      this.db.exec(`
+        CREATE TABLE execution_log_new (
+          id TEXT PRIMARY KEY,
+          schedule_id TEXT,
+          executed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          song_played TEXT NOT NULL,
+          type TEXT NOT NULL CHECK(type IN ('scheduled', 'manual', 'hymn', 'license_activation', 'login')),
+          details TEXT,
+          FOREIGN KEY (schedule_id) REFERENCES schedules (id)
+        )
+      `)
+      
+      // Copia dados existentes
+      this.db.exec(`
+        INSERT INTO execution_log_new (id, schedule_id, executed_at, song_played, type, details)
+        SELECT id, schedule_id, executed_at, song_played, type, NULL FROM execution_log
+      `)
+      
+      // Remove tabela antiga e renomeia a nova
+      this.db.exec(`
+        DROP TABLE execution_log;
+        ALTER TABLE execution_log_new RENAME TO execution_log;
+      `)
+      
+      // Recria o índice
+      this.db.exec('CREATE INDEX IF NOT EXISTS idx_execution_log_executed_at ON execution_log(executed_at)')
+      
+      ErrorLogger.success('Migration: Added details column and updated constraints in execution_log table', null, 'DatabaseManager.addDetailsColumnToExecutionLog')
+    } catch (error: any) {
+      ErrorLogger.warning('Error adding details column to execution_log', { error: error.message }, 'DatabaseManager.addDetailsColumnToExecutionLog')
+    }
+  }
+
   // Shortcuts operations
   getAllShortcuts(): Shortcut[] {
     try {
@@ -983,6 +1032,57 @@ export class DatabaseManager {
       return stmt.all(eventType, limit)
     } catch (error: any) {
       ErrorLogger.log('DB-SEC-003', { error: error.message }, 'DatabaseManager.getSecurityLogsByType')
+      return []
+    }
+  }
+
+  // Execution log operations
+  addExecutionLog(log: {
+    schedule_id?: string
+    song_played: string
+    type: 'scheduled' | 'manual' | 'hymn' | 'license_activation' | 'login'
+    details?: string
+  }): ExecutionLog {
+    try {
+      const id = uuidv4()
+      const stmt = this.db.prepare(`
+        INSERT INTO execution_log (id, schedule_id, executed_at, song_played, type, details)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `)
+      stmt.run(
+        id,
+        log.schedule_id || null,
+        new Date().toISOString(),
+        log.song_played,
+        log.type,
+        log.details || null
+      )
+      
+      const executionLog: ExecutionLog = {
+        id,
+        schedule_id: log.schedule_id,
+        executed_at: new Date().toISOString(),
+        song_played: log.song_played,
+        type: log.type
+      }
+      
+      return executionLog
+    } catch (error: any) {
+      ErrorLogger.log('DB-CRT-008', { error: error.message }, 'DatabaseManager.addExecutionLog')
+      throw createError('DB-CRT-008', { originalError: error.message }, 'DatabaseManager.addExecutionLog')
+    }
+  }
+
+  getExecutionLogs(limit: number = 100): ExecutionLog[] {
+    try {
+      const stmt = this.db.prepare(`
+        SELECT * FROM execution_log 
+        ORDER BY executed_at DESC 
+        LIMIT ?
+      `)
+      return stmt.all(limit) as ExecutionLog[]
+    } catch (error: any) {
+      ErrorLogger.log('DB-GET-009', { error: error.message }, 'DatabaseManager.getExecutionLogs')
       return []
     }
   }

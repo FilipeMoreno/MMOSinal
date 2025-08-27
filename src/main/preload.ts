@@ -279,18 +279,6 @@ const electronAPI = {
     updateConfig: (config: any) => ipcRenderer.invoke('logging-update-config', config)
   },
 
-  // R2 Backup operations
-  r2: {
-    configure: (config: any) => ipcRenderer.invoke('r2-configure', config),
-    testConnection: () => ipcRenderer.invoke('r2-test-connection'),
-    uploadBackup: (filePath: string, customName?: string) => ipcRenderer.invoke('r2-upload-backup', filePath, customName),
-    listBackups: () => ipcRenderer.invoke('r2-list-backups'),
-    downloadBackup: (key: string, destinationPath: string) => ipcRenderer.invoke('r2-download-backup', key, destinationPath),
-    deleteBackup: (key: string) => ipcRenderer.invoke('r2-delete-backup', key),
-    getConfiguration: () => ipcRenderer.invoke('r2-get-configuration'),
-    isConfigured: () => ipcRenderer.invoke('r2-is-configured'),
-    clearConfiguration: () => ipcRenderer.invoke('r2-clear-configuration')
-  },
 
   // License operations
   license: {
@@ -304,23 +292,59 @@ const electronAPI = {
     validateLicense: () => ipcRenderer.invoke('license-validate'),
     deactivate: () => ipcRenderer.invoke('license-deactivate'),
     getDeviceId: () => ipcRenderer.invoke('license-get-device-id'),
-    getR2Config: () => ipcRenderer.invoke('license-get-r2-config'),
     
-    // Event listeners for license tampering
+    // Synchronization methods
+    syncWithRemote: () => ipcRenderer.invoke('license-sync-with-remote'),
+    checkRemoteStatus: () => ipcRenderer.invoke('license-check-remote-status'),
+    activateFromProtocol: (activationToken: string) => ipcRenderer.invoke('license-activate-from-protocol', activationToken),
+    
+    // New integrated activation method
+    activateLicenseWithCredentials: (credentials: {
+      email: string;
+      password: string;
+      licenseKey?: string;
+      deviceId?: string;
+    }) => ipcRenderer.invoke('license-activate-with-credentials', credentials),
+    
+    // API to get SaaS URL for direct API calls
+    getSaasApiUrl: () => ipcRenderer.invoke('license-get-saas-api-url'),
+    
+    // Get user account information
+    getUserAccount: () => ipcRenderer.invoke('license-get-user-account'),
+    
+    // Event listeners for license tampering and updates
     onTampering: (callback: (data: { eventType: string; previousStatus?: string; currentStatus?: string; timestamp: string }) => void) => {
       const handler = (_: any, data: { eventType: string; previousStatus?: string; currentStatus?: string; timestamp: string }) => callback(data)
       ipcRenderer.on('license-tampering-detected', handler)
       return () => ipcRenderer.removeListener('license-tampering-detected', handler)
+    },
+    
+    onActivationRequested: (callback: (data: { activationToken: string }) => void) => {
+      const handler = (_: any, data: { activationToken: string }) => callback(data)
+      ipcRenderer.on('license-activation-requested', handler)
+      return () => ipcRenderer.removeListener('license-activation-requested', handler)
+    },
+    
+    onLicenseUpdated: (callback: (status: any) => void) => {
+      const handler = (_: any, status: any) => callback(status)
+      ipcRenderer.on('license-updated', handler)
+      return () => ipcRenderer.removeListener('license-updated', handler)
     }
   },
 
-  // Cloud backup operations
+  // Cloud backup operations (via SaaS)
   cloudBackup: {
+    testConnection: () => ipcRenderer.invoke('cloud-backup-test-connection'),
+    upload: (filePath: string, customName?: string) => ipcRenderer.invoke('cloud-backup-upload', filePath, customName),
     list: () => ipcRenderer.invoke('cloud-backup-list'),
-    delete: (cloudKey: string) => ipcRenderer.invoke('cloud-backup-delete', cloudKey),
-    download: (cloudKey: string, destinationPath: string) => ipcRenderer.invoke('cloud-backup-download', cloudKey, destinationPath),
-    sync: () => ipcRenderer.invoke('cloud-backup-sync')
-  }
+    download: (backupId: string, destinationPath: string) => ipcRenderer.invoke('cloud-backup-download', backupId, destinationPath),
+    delete: (backupId: string) => ipcRenderer.invoke('cloud-backup-delete', backupId),
+    getStorageInfo: () => ipcRenderer.invoke('cloud-backup-storage-info'),
+    isAvailable: () => ipcRenderer.invoke('cloud-backup-is-available')
+  },
+
+  // Utility methods for API calls
+  fetch: (url: string, options?: RequestInit) => ipcRenderer.invoke('fetch', url, options)
 }
 
 // Expose the API to the renderer process

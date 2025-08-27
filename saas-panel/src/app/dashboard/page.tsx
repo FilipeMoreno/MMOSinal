@@ -7,53 +7,48 @@ import {
   CloudIcon, 
   TicketIcon, 
   CheckCircleIcon,
-  ExclamationTriangleIcon,
+  AlertTriangleIcon,
   ClockIcon,
   CreditCardIcon
 } from 'lucide-react'
 import Link from 'next/link'
 
-// Temporary mock data - will be replaced with API calls
-const mockData = {
-  user: {
-    plan: 'Professional',
-    trialEndsAt: '2024-02-15',
-    subscriptionStatus: 'active'
-  },
-  licenses: [
-    {
-      id: '1',
-      key: 'MM-XXXX-XXXX-XXXX',
-      status: 'active',
-      activations: 1,
-      maxActivations: 3,
-      expiresAt: '2024-12-31'
-    }
-  ],
-  backups: {
-    count: 12,
-    lastBackup: '2024-01-20T10:30:00Z',
-    totalSize: '2.4 GB'
-  },
-  tickets: [
-    {
-      id: '1',
-      subject: 'Problema com ativação de licença',
-      status: 'open',
-      priority: 'medium',
-      createdAt: '2024-01-19T14:30:00Z'
-    }
-  ]
+async function fetchDashboardStats() {
+  const response = await fetch('/api/dashboard/stats')
+  if (!response.ok) {
+    throw new Error('Failed to fetch dashboard stats')
+  }
+  return response.json()
+}
+
+async function fetchRecentTickets() {
+  const response = await fetch('/api/tickets?limit=3')
+  if (!response.ok) {
+    throw new Error('Failed to fetch tickets')
+  }
+  return response.json()
 }
 
 export default function DashboardPage() {
   const { data: session } = useSession()
+  
+  const { data: statsData, isLoading: statsLoading } = useQuery({
+    queryKey: ['dashboard-stats'],
+    queryFn: fetchDashboardStats,
+    enabled: !!session
+  })
+
+  const { data: ticketsData, isLoading: ticketsLoading } = useQuery({
+    queryKey: ['recent-tickets'],
+    queryFn: fetchRecentTickets,
+    enabled: !!session
+  })
 
   const stats = [
     {
       name: 'Licenças Ativas',
-      value: mockData.licenses.filter(l => l.status === 'active').length,
-      total: mockData.licenses.length,
+      value: statsData?.licenses?.active || 0,
+      total: statsData?.licenses?.total || 0,
       icon: KeyIcon,
       color: 'text-primary-600',
       bgColor: 'bg-primary-100',
@@ -61,8 +56,8 @@ export default function DashboardPage() {
     },
     {
       name: 'Backups na Nuvem',
-      value: mockData.backups.count,
-      total: mockData.backups.totalSize,
+      value: statsData?.backups?.count || 0,
+      total: statsData?.backups?.totalSize || '0 GB',
       icon: CloudIcon,
       color: 'text-success-600',
       bgColor: 'bg-success-100',
@@ -70,8 +65,8 @@ export default function DashboardPage() {
     },
     {
       name: 'Chamados Abertos',
-      value: mockData.tickets.filter(t => t.status === 'open').length,
-      total: mockData.tickets.length,
+      value: statsData?.tickets?.open || 0,
+      total: statsData?.tickets?.total || 0,
       icon: TicketIcon,
       color: 'text-warning-600',
       bgColor: 'bg-warning-100',
@@ -97,19 +92,33 @@ export default function DashboardPage() {
           <div>
             <h3 className="text-lg font-medium text-gray-900">Status da Assinatura</h3>
             <div className="mt-2 flex items-center space-x-4">
-              <span className="badge-success">
-                Plano {mockData.user.plan}
-              </span>
-              {mockData.user.subscriptionStatus === 'active' ? (
-                <div className="flex items-center text-success-600">
-                  <CheckCircleIcon className="h-5 w-5 mr-1" />
-                  <span className="text-sm">Ativo</span>
-                </div>
+              {statsData?.licenses?.details?.length > 0 ? (
+                <>
+                  <span className="badge-success">
+                    Plano {statsData.licenses.details[0].type}
+                  </span>
+                  <div className="flex items-center text-success-600">
+                    <CheckCircleIcon className="h-5 w-5 mr-1" />
+                    <span className="text-sm">
+                      {statsData.licenses.details[0].status === 'ACTIVE' ? 'Ativo' : 'Inativo'}
+                    </span>
+                  </div>
+                  {statsData.licenses.details[0].validUntil && (
+                    <span className="text-sm text-gray-500">
+                      Válida até {new Date(statsData.licenses.details[0].validUntil).toLocaleDateString('pt-BR')}
+                    </span>
+                  )}
+                </>
               ) : (
-                <div className="flex items-center text-warning-600">
-                  <ExclamationTriangleIcon className="h-5 w-5 mr-1" />
-                  <span className="text-sm">Trial - expira em {mockData.user.trialEndsAt}</span>
-                </div>
+                <>
+                  <span className="badge-warning">
+                    Sem Plano Ativo
+                  </span>
+                  <div className="flex items-center text-warning-600">
+                    <AlertTriangleIcon className="h-5 w-5 mr-1" />
+                    <span className="text-sm">Configure sua licença</span>
+                  </div>
+                </>
               )}
             </div>
           </div>
@@ -159,19 +168,41 @@ export default function DashboardPage() {
             </Link>
           </div>
           <div className="space-y-3">
-            {mockData.licenses.slice(0, 3).map((license) => (
-              <div key={license.id} className="flex items-center justify-between py-2">
-                <div>
-                  <p className="text-sm font-medium text-gray-900">
-                    {license.key}
-                  </p>
-                  <p className="text-xs text-gray-500">
-                    {license.activations}/{license.maxActivations} ativações
-                  </p>
-                </div>
-                <span className="badge-success">Ativa</span>
+            {statsLoading ? (
+              <div className="animate-pulse space-y-2">
+                {[1, 2, 3].map((i) => (
+                  <div key={i} className="flex items-center justify-between py-2">
+                    <div className="space-y-1">
+                      <div className="h-4 bg-gray-200 rounded w-32"></div>
+                      <div className="h-3 bg-gray-200 rounded w-20"></div>
+                    </div>
+                    <div className="h-6 bg-gray-200 rounded w-16"></div>
+                  </div>
+                ))}
               </div>
-            ))}
+            ) : statsData?.licenses?.details?.length > 0 ? (
+              statsData.licenses.details.slice(0, 3).map((license: any) => (
+                <div key={license.id} className="flex items-center justify-between py-2">
+                  <div>
+                    <p className="text-sm font-medium text-gray-900">
+                      Licença {license.type}
+                    </p>
+                    <p className="text-xs text-gray-500">
+                      {license.activations}/{license.maxDevices} ativações
+                      {license.school && ` • ${license.school}`}
+                    </p>
+                  </div>
+                  <span className={`badge-${license.status === 'ACTIVE' ? 'success' : 'warning'}`}>
+                    {license.status === 'ACTIVE' ? 'Ativa' : license.status}
+                  </span>
+                </div>
+              ))
+            ) : (
+              <div className="text-center py-4">
+                <KeyIcon className="mx-auto h-8 w-8 text-gray-400" />
+                <p className="mt-2 text-sm text-gray-500">Nenhuma licença encontrada</p>
+              </div>
+            )}
           </div>
         </div>
 
@@ -184,19 +215,42 @@ export default function DashboardPage() {
             </Link>
           </div>
           <div className="space-y-3">
-            {mockData.tickets.length > 0 ? (
-              mockData.tickets.slice(0, 3).map((ticket) => (
-                <div key={ticket.id} className="flex items-center justify-between py-2">
+            {ticketsLoading ? (
+              <div className="animate-pulse space-y-2">
+                {[1, 2, 3].map((i) => (
+                  <div key={i} className="flex items-center justify-between py-2">
+                    <div className="space-y-1">
+                      <div className="h-4 bg-gray-200 rounded w-48"></div>
+                      <div className="h-3 bg-gray-200 rounded w-20"></div>
+                    </div>
+                    <div className="h-6 bg-gray-200 rounded w-16"></div>
+                  </div>
+                ))}
+              </div>
+            ) : ticketsData?.tickets?.length > 0 ? (
+              ticketsData.tickets.slice(0, 3).map((ticket: any) => (
+                <Link 
+                  key={ticket.id} 
+                  href={`/dashboard/tickets/${ticket.id}`}
+                  className="flex items-center justify-between py-2 hover:bg-gray-50 rounded px-2 -mx-2"
+                >
                   <div>
                     <p className="text-sm font-medium text-gray-900">
-                      {ticket.subject}
+                      {ticket.title}
                     </p>
                     <p className="text-xs text-gray-500">
                       {new Date(ticket.createdAt).toLocaleDateString('pt-BR')}
                     </p>
                   </div>
-                  <span className="badge-warning">Aberto</span>
-                </div>
+                  <span className={`badge-${
+                    ticket.status === 'OPEN' ? 'warning' : 
+                    ticket.status === 'RESOLVED' ? 'success' : 'secondary'
+                  }`}>
+                    {ticket.status === 'OPEN' ? 'Aberto' : 
+                     ticket.status === 'RESOLVED' ? 'Resolvido' : 
+                     ticket.status === 'CLOSED' ? 'Fechado' : ticket.status}
+                  </span>
+                </Link>
               ))
             ) : (
               <div className="text-center py-4">
@@ -206,7 +260,7 @@ export default function DashboardPage() {
                   Você não possui chamados abertos.
                 </p>
                 <div className="mt-6">
-                  <Link href="/dashboard/tickets" className="btn-primary btn-sm">
+                  <Link href="/dashboard/tickets/new" className="btn-primary btn-sm">
                     Abrir Chamado
                   </Link>
                 </div>

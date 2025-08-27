@@ -19,7 +19,7 @@ import { Label } from './ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import { useToast } from '../hooks/useToast'
 import { useConfirmDialog } from '../hooks/useConfirmDialog'
-import R2BackupSettings from './R2BackupSettings'
+import { CloudBackupManager } from './CloudBackupManager'
 
 interface BackupFile {
   name: string
@@ -59,12 +59,16 @@ export function BackupManager() {
     lastBackup: null as Date | null,
     nextBackup: null as Date | null
   })
+  
+  // Estado da licença
+  const [isLicensed, setIsLicensed] = useState(false)
 
   // Carregar dados iniciais
   useEffect(() => {
     loadBackupList()
     loadSettings()
     loadStats()
+    loadLicenseStatus()
     
     // Listener para progresso de restauração
     const handleRestoreProgress = (event: any, progress: RestoreProgressInfo) => {
@@ -99,6 +103,18 @@ export function BackupManager() {
       }
     }
   }, [])
+
+  const loadLicenseStatus = async () => {
+    if (!window.electronAPI?.license) return
+    
+    try {
+      const status = await window.electronAPI.license.getStatus()
+      setIsLicensed(status.licensed && status.status === 'active')
+    } catch (error) {
+      console.error('Error loading license status:', error)
+      setIsLicensed(false)
+    }
+  }
 
   const loadBackupList = async () => {
     if (!window.electronAPI?.backup) return
@@ -610,9 +626,8 @@ export function BackupManager() {
           )}
         </CardContent>
       </Card>
-      <div className="mt-8">
-        <R2BackupSettings />
-      </div>
+      {/* Cloud Backup Section */}
+      <CloudBackupManager isLicensed={isLicensed} />
     </div>
   )
 }

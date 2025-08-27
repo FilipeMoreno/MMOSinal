@@ -42,7 +42,8 @@
       "Bash(npx vite:*)",
       "Bash(timeout 15s npm run dev)",
       "Bash(.node_modules.binelectron .)",
-      "Bash(npm start)"
+      "Bash(npm start)",
+      "Bash(npx prisma migrate dev:*)"
     ],
     "deny": []
   }

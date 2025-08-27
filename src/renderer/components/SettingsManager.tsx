@@ -12,9 +12,7 @@ import { useSyncedTime } from '../hooks/useSyncedTime'
 import { BackupManager } from './BackupManager'
 import { ShortcutsConfig } from './ShortcutsConfig'
 import LogViewer from './LogViewer'
-import { LicenseSettingsCard } from './LicenseSettingsCard'
-import { LicenseTamperingAlert } from './LicenseTamperingAlert'
-import { LicenseActivationDialog } from './LicenseActivationDialog'
+import { LicenseTabContent } from './LicenseTabContent'
 
 interface SettingsManagerProps {
   onThemeChange?: () => void
@@ -46,22 +44,6 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light', onShort
     uptime: 0
   })
   
-  // License-related state
-  const [licenseStatus, setLicenseStatus] = React.useState<any>(null)
-  const [deviceId, setDeviceId] = React.useState('')
-  const [tamperingAlert, setTamperingAlert] = React.useState<{
-    isOpen: boolean
-    details: {
-      eventType: string
-      previousStatus?: string
-      currentStatus?: string
-      timestamp: string
-    }
-  }>({
-    isOpen: false,
-    details: { eventType: '', timestamp: '' }
-  })
-  const [activationDialog, setActivationDialog] = React.useState(false)
 
   const loadSettings = async () => {
     if (!window.electronAPI?.database) return
@@ -359,6 +341,57 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light', onShort
     }
   }
 
+  const handleSyncWithRemote = async () => {
+    try {
+      // Se não há licença ativa, apenas recarrega o status local
+      if (!licenseStatus || licenseStatus.needsActivation) {
+        await loadLicenseStatus()
+        
+        if (licenseStatus) {
+          toast({
+            title: "Status Verificado",
+            description: "Status da licença foi atualizado",
+            variant: "success",
+          })
+        } else {
+          toast({
+            title: "Nenhuma Licença Encontrada",
+            description: "Nenhuma licença ativa foi encontrada neste dispositivo",
+            variant: "destructive",
+          })
+        }
+        return
+      }
+      
+      // Se há licença ativa, tenta sincronizar com o SaaS
+      const result = await window.electronAPI?.license?.syncWithRemote()
+
+
+      
+      if (result?.success) {
+        // Reload license status
+        await loadLicenseStatus()
+        
+        toast({
+          title: "Sincronização Concluída",
+          description: result.updated 
+            ? "Sua licença foi atualizada com os dados do SaaS" 
+            : "Sua licença já está sincronizada",
+          variant: "success",
+        })
+      } else {
+        throw new Error(result?.error || 'Erro na sincronização')
+      }
+    } catch (error) {
+      console.error('Error syncing with remote:', error)
+      toast({
+        title: "Erro na Sincronização",
+        description: "Não foi possível sincronizar com o painel SaaS",
+        variant: "destructive",
+      })
+    }
+  }
+
   const handleResetProgram = async () => {
     const confirmed = await confirm({
       title: 'Resetar Programa',
@@ -491,6 +524,7 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light', onShort
       })
     }
   }
+
 
   const handleDeactivateLicense = async () => {
     const confirmed = await confirm({
@@ -801,12 +835,7 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light', onShort
       </TabsContent>
 
       <TabsContent value="license">
-        <LicenseSettingsCard
-          licenseStatus={licenseStatus}
-          deviceId={deviceId}
-          onOpenActivation={handleOpenActivation}
-          onDeactivateLicense={handleDeactivateLicense}
-        />
+        <LicenseTabContent />
       </TabsContent>
       <TabsContent value="logs">
         <LogViewer />
@@ -986,26 +1015,6 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light', onShort
 
       </TabsContent>
 
-      {/* License Tampering Alert */}
-      <LicenseTamperingAlert
-        isOpen={tamperingAlert.isOpen}
-        onClose={() => setTamperingAlert(prev => ({ ...prev, isOpen: false }))}
-        details={tamperingAlert.details}
-      />
-
-      {/* License Activation Dialog */}
-      <LicenseActivationDialog
-        isOpen={activationDialog}
-        onClose={() => setActivationDialog(false)}
-        onTrialStarted={() => {
-          setActivationDialog(false)
-          loadLicenseStatus()
-        }}
-        onLicenseActivated={() => {
-          setActivationDialog(false)
-          loadLicenseStatus()
-        }}
-      />
     </Tabs>
   )
 }

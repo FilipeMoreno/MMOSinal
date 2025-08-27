@@ -1,3 +1,13 @@
 {
-  "/page": "app/page.js"
+  "/api/auth/[...nextauth]/route": "app/api/auth/[...nextauth]/route.js",
+  "/api/backups/route": "app/api/backups/route.js",
+  "/api/backups/[id]/route": "app/api/backups/[id]/route.js",
+  "/auth/login/page": "app/auth/login/page.js",
+  "/api/admin/stats/route": "app/api/admin/stats/route.js",
+  "/api/admin/backups/route": "app/api/admin/backups/route.js",
+  "/api/admin/backups/[id]/route": "app/api/admin/backups/[id]/route.js",
+  "/dashboard/page": "app/dashboard/page.js",
+  "/dashboard/backups/page": "app/dashboard/backups/page.js",
+  "/admin/dashboard/page": "app/admin/dashboard/page.js",
+  "/admin/backups/page": "app/admin/backups/page.js"
 }
