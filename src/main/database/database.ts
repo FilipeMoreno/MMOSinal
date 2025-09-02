@@ -21,10 +21,25 @@ export class DatabaseManager {
   }
 
   async initialize(): Promise<void> {
-    if (this.isInitialized) return
-
     try {
       await loggingService.info('Starting database initialization', 'DATABASE')
+      
+      // Se o banco foi fechado ou não existe, recriar a conexão
+      if (!this.isInitialized || !this.db || this.db.open === false) {
+        console.log('🔄 Recreating database connection...')
+        const userDataPath = app.getPath('userData')
+        const dbPath = join(userDataPath, 'mmosinal.db')
+        
+        this.db = new Database(dbPath)
+        this.db.pragma('journal_mode = WAL')
+        this.db.pragma('foreign_keys = ON')
+        console.log('✅ Database connection recreated')
+      }
+      
+      if (this.isInitialized) {
+        console.log('🔄 Database already initialized, skipping schema setup')
+        return
+      }
       
       // Carrega e executa o schema SQL
       const schemaPath = join(__dirname, 'schema.sql')
@@ -1088,7 +1103,22 @@ export class DatabaseManager {
   }
 
   close(): void {
-    this.db.close()
+    if (this.db) {
+      this.db.close()
+    }
+    this.isInitialized = false
+  }
+
+  // Testa se a conexão do banco está funcionando
+  testConnection(): boolean {
+    try {
+      // Tenta executar uma query simples
+      this.db.prepare('SELECT 1').get()
+      return true
+    } catch (error) {
+      console.warn('Database connection test failed:', error)
+      return false
+    }
   }
 
   backup(): Buffer {

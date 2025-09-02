@@ -43,7 +43,10 @@
       "Bash(timeout 15s npm run dev)",
       "Bash(.node_modules.binelectron .)",
       "Bash(npm start)",
-      "Bash(npx prisma migrate dev:*)"
+      "Bash(npx prisma migrate dev:*)",
+      "Bash(electron-builder:*)",
+      "Bash(npm rebuild:*)",
+      "Bash(copy:*)"
     ],
     "deny": []
   }

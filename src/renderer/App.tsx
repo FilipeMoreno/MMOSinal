@@ -29,7 +29,9 @@ import BackupPage from './pages/BackupPage'
 import ShortcutConfigPage from './pages/ShortcutConfigPage'
 import AboutPage from './pages/AboutPage'
 import SetupPage from './pages/SetupPage'
+import WelcomePage from './pages/WelcomePage'
 import LicenseDetailsPage from './pages/LicenseDetailsPage'
+import SupportPage from './pages/SupportPage'
 import { LicenseActivationDialog } from './components/LicenseActivationDialog'
 import { LicenseStatus } from '../shared/types'
 import { Badge } from './components/ui/badge'
@@ -52,7 +54,7 @@ function AppContent() {
   
   const [theme, setTheme] = React.useState<'light' | 'dark'>('light')
   const [activeTab, setActiveTab] = React.useState('dashboard')
-  const [currentPage, setCurrentPage] = React.useState<'main' | 'settings' | 'backup' | 'shortcuts' | 'about' | 'license-details'>('main')
+  const [currentPage, setCurrentPage] = React.useState<'main' | 'settings' | 'backup' | 'shortcuts' | 'about' | 'license-details' | 'support'>('main')
   const [nextSignal, setNextSignal] = React.useState<{
     schedule: any
     timeUntil: string
@@ -106,7 +108,7 @@ function AppContent() {
     type: null,
   })
 
-  const [needsSetup, setNeedsSetup] = React.useState(true) // Assume setup is needed until checked
+  const [needsSetup, setNeedsSetup] = React.useState<boolean | null>(null) // null = checking, true/false = determined
   const [isLicensed, setIsLicensed] = React.useState<boolean>(false)
   const [licenseStatus, setLicenseStatus] = React.useState<LicenseStatus | null>(null)
   const [showLicenseDialog, setShowLicenseDialog] = React.useState(false)
@@ -340,6 +342,8 @@ function AppContent() {
           setCurrentPage('about')
         } else if (destination === 'license-details') {
           setCurrentPage('license-details')
+        } else if (destination === 'support') {
+          setCurrentPage('support')
         } else if (destination === 'main') {
           setCurrentPage('main')
         } else {
@@ -689,6 +693,27 @@ function AppContent() {
 Esta versão representa um sistema de atualização completamente refeito e profissional, oferecendo uma experiência de usuário moderna e confiável.`
   }
 
+  const handleWelcomeComplete = async () => {
+    try {
+      // Mark app as initialized
+      if (window.electronAPI?.settings) {
+        await window.electronAPI.settings.markInitialized()
+      }
+      
+      setNeedsSetup(false)
+      
+      // Check license status after setup
+      const status = await window.electronAPI.license.getStatus()
+      setLicenseStatus(status)
+      setIsLicensed(status.licensed)
+      
+      console.log('Welcome flow completed, app initialized')
+    } catch (error) {
+      console.error('Error completing welcome flow:', error)
+      setNeedsSetup(false) // Continue anyway
+    }
+  }
+
   const handleStart = async () => {
     if (!window.electronAPI?.settings) return
     await window.electronAPI.settings.setFirstRunDone()
@@ -744,42 +769,29 @@ Esta versão representa um sistema de atualização completamente refeito e prof
     try {
       setLicenseError('')
       
-      if (window.electronAPI?.license) {
-        const result = await window.electronAPI.license.openActivationFlow()
-        
-        if (result.success) {
-          // Poll for license status changes
-          const pollStatus = async () => {
-            for (let i = 0; i < 30; i++) { // Poll for 30 seconds
-              await new Promise(resolve => setTimeout(resolve, 1000))
-              
-              try {
-                const status = await window.electronAPI.license.getStatus()
-                if (status.licensed || status.isTrialActive) {
-                  setLicenseStatus(status)
-                  setIsLicensed(status.licensed)
-                  setShowLicenseDialog(false)
-                  return
-                }
-              } catch (error) {
-                console.warn('Error polling license status:', error)
-              }
-            }
-          }
-          
-          pollStatus()
-        } else {
-          setLicenseError(result.error || 'Erro ao abrir fluxo de ativação')
-        }
-      }
+      // Navigate to license details page for activation
+      setCurrentPage('license-details')
+      setShowLicenseDialog(false)
     } catch (error) {
-      setLicenseError('Erro ao ativar licença')
+      setLicenseError('Erro ao abrir processo de ativação')
       console.error('Error activating license:', error)
     }
   }
 
+  // Show loading while checking setup status
+  if (needsSetup === null) {
+    return (
+      <div className="flex items-center justify-center min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100">
+        <div className="text-center">
+          <div className="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
+          <p className="text-blue-600 font-medium">Carregando MMOSinal...</p>
+        </div>
+      </div>
+    )
+  }
+
   if (needsSetup) {
-    return <SetupPage onStart={handleStart} onRestore={handleRestore} />
+    return <WelcomePage onComplete={handleWelcomeComplete} />
   }
 
   // Show license restriction warning for non-licensed users
@@ -855,6 +867,17 @@ Esta versão representa um sistema de atualização completamente refeito e prof
       <ConfirmDialogProvider>
         <div className={theme}>
           <LicenseDetailsPage onNavigateBack={handleNavigateBack} />
+          <Toaster />
+        </div>
+      </ConfirmDialogProvider>
+    )
+  }
+
+  if (currentPage === 'support') {
+    return (
+      <ConfirmDialogProvider>
+        <div className={theme}>
+          <SupportPage onNavigateBack={handleNavigateBack} />
           <Toaster />
         </div>
       </ConfirmDialogProvider>

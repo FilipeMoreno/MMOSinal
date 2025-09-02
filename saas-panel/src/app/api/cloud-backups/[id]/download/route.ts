@@ -21,12 +21,16 @@ export async function POST(
   try {
     // Validate license token
     const authHeader = headers().get('authorization')
+    const deviceIdHeader = headers().get('x-device-id')
+    
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
       return NextResponse.json({ error: 'Invalid authorization' }, { status: 401 })
     }
 
     const licenseToken = authHeader.replace('Bearer ', '')
-    const userInfo = await validateLicenseToken(licenseToken)
+    console.log('📥 Download request - License:', licenseToken.substring(0, 10) + '...', 'DeviceId:', deviceIdHeader)
+    
+    const userInfo = await validateLicenseToken(licenseToken, deviceIdHeader)
     if (!userInfo) {
       return NextResponse.json({ error: 'Invalid license' }, { status: 401 })
     }
@@ -87,8 +91,81 @@ export async function POST(
   }
 }
 
-async function validateLicenseToken(token: string) {
+async function validateLicenseToken(token: string, deviceId?: string) {
   try {
+    console.log('🔍 Validating license token:', token.substring(0, 10) + '...', 'deviceId:', deviceId)
+    
+    // First, try to find activation with both licenseKey and deviceId
+    if (deviceId) {
+      const activationWithDevice = await prisma.licenseActivation.findFirst({
+        where: {
+          deviceId: deviceId,
+          license: {
+            key: token
+          }
+        },
+        include: {
+          license: {
+            include: {
+              user: true
+            }
+          }
+        }
+      })
+
+      if (activationWithDevice) {
+        console.log('✅ Found activation with deviceId:', activationWithDevice.deviceId)
+        return {
+          userId: activationWithDevice.license.userId,
+          licenseId: activationWithDevice.license.id,
+          deviceId: activationWithDevice.deviceId
+        }
+      }
+      
+      console.log('⚠️ No activation found for deviceId, trying to create one...')
+      
+      // Try to find the license and create activation for this device
+      const license = await prisma.license.findFirst({
+        where: { 
+          key: token,
+          status: 'ACTIVE'
+        },
+        include: {
+          user: true
+        }
+      })
+
+      if (license) {
+        console.log('🔧 Creating new activation for deviceId:', deviceId)
+        
+        // Create new activation for this device
+        const newActivation = await prisma.licenseActivation.create({
+          data: {
+            licenseId: license.id,
+            deviceId: deviceId,
+            deviceName: 'MMOSinal Desktop',
+            activatedAt: new Date(),
+            lastSeen: new Date()
+          },
+          include: {
+            license: {
+              include: {
+                user: true
+              }
+            }
+          }
+        })
+
+        console.log('✅ Created new activation:', newActivation.id)
+        return {
+          userId: newActivation.license.userId,
+          licenseId: newActivation.license.id,
+          deviceId: newActivation.deviceId
+        }
+      }
+    }
+
+    // Fallback: try any activation for this license key
     const activation = await prisma.licenseActivation.findFirst({
       where: {
         license: {
@@ -105,9 +182,11 @@ async function validateLicenseToken(token: string) {
     })
 
     if (!activation) {
+      console.log('❌ No activation found for license key')
       return null
     }
 
+    console.log('✅ Found fallback activation:', activation.deviceId)
     return {
       userId: activation.license.userId,
       licenseId: activation.license.id,

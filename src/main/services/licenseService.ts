@@ -48,7 +48,7 @@ export interface R2BackupConfig {
 class LicenseService {
   private licenseInfo: LicenseInfo | null = null
   private deviceId: string
-  private apiBaseUrl: string = process.env.LICENSE_API_URL || 'https://api.mmosinal.com'
+  private apiBaseUrl: string = process.env.LICENSE_API_URL || 'http://localhost:3001/api'
   private saasApiUrl: string = process.env.SAAS_API_URL || 'http://localhost:3001/api'
   private validationInterval: NodeJS.Timeout | null = null
   private readonly TRIAL_DAYS = 30 // Extended trial period for SaaS

@@ -1,0 +1,46 @@
+{
+  "appId": "br.com.filipemoreno.mmosinal",
+  "productName": "MMOSinal",
+  "directories": {
+    "output": "build"
+  },
+  "files": [
+    "dist-main/",
+    "dist-renderer/",
+    "package.json"
+  ],
+  "asar": true,
+  "npmRebuild": false,
+  "nodeGypRebuild": false,
+  "extraResources": [
+    {
+      "from": "assets",
+      "to": "assets",
+      "filter": [
+        "**/*"
+      ]
+    }
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": [
+          "x64"
+        ]
+      }
+    ],
+    "icon": "assets/icon.ico"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "MMOSinal",
+    "uninstallDisplayName": "MMOSinal - Sistema de Sinal Escolar",
+    "installerIcon": "assets/icon.ico",
+    "uninstallerIcon": "assets/icon.ico",
+    "perMachine": true
+  }
+}

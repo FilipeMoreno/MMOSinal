@@ -247,19 +247,29 @@ class CloudBackupService {
    */
   async listBackups(): Promise<BackupListResponse> {
     try {
+      console.log('🔍 CloudBackupService: Verificando disponibilidade...')
       if (!await this.isServiceAvailable()) {
         throw new Error('Serviço de backup não disponível')
       }
 
+      console.log('🔑 CloudBackupService: Obtendo informações de licença...')
       const licenseInfo = licenseService.getLicenseInfo()
       if (!licenseInfo) {
         throw new Error('Informações de licença não disponíveis')
       }
+      console.log('📋 CloudBackupService: LicenseInfo obtido:', { 
+        hasLicenseKey: !!licenseInfo.licenseKey, 
+        hasDeviceId: !!licenseInfo.deviceId 
+      })
 
       const saasApiUrl = licenseService.getSaasApiUrl()
+      console.log('🌐 CloudBackupService: URL da API:', saasApiUrl)
       
       const fetch = require('node-fetch')
-      const response = await fetch(`${saasApiUrl}/cloud-backups/list`, {
+      const url = `${saasApiUrl}/cloud-backups/list`
+      console.log('📡 CloudBackupService: Fazendo requisição para:', url)
+      
+      const response = await fetch(url, {
         method: 'GET',
         headers: {
           'Authorization': `Bearer ${licenseInfo.licenseKey}`,
@@ -267,11 +277,18 @@ class CloudBackupService {
         }
       })
 
+      console.log('📨 CloudBackupService: Status da resposta:', response.status, response.statusText)
+
       if (!response.ok) {
+        const errorText = await response.text()
+        console.error('❌ CloudBackupService: Erro na resposta:', errorText)
         throw new Error(`Erro ao listar backups: ${response.statusText}`)
       }
 
-      return await response.json()
+      const jsonResult = await response.json()
+      console.log('📦 CloudBackupService: Resposta JSON:', JSON.stringify(jsonResult, null, 2))
+      
+      return jsonResult
     } catch (error) {
       console.error('❌ Erro ao listar backups:', error)
       throw error
@@ -279,7 +296,43 @@ class CloudBackupService {
   }
 
   /**
-   * Baixa um backup da nuvem
+   * Baixa um backup da nuvem usando downloadUrl direta
+   */
+  async downloadBackupDirect(downloadUrl: string, destinationPath: string): Promise<boolean> {
+    try {
+      console.log(`📥 Baixando backup diretamente: ${downloadUrl}`)
+      
+      const saasApiUrl = licenseService.getSaasApiUrl()
+      const fullDownloadUrl = `${saasApiUrl}/${downloadUrl}`
+      
+      console.log(`📡 URL completa para download: ${fullDownloadUrl}`)
+      
+      const fetch = require('node-fetch')
+      const response = await fetch(fullDownloadUrl, {
+        method: 'GET'
+      })
+      
+      console.log('📨 CloudBackupService Direct: Status da resposta:', response.status, response.statusText)
+      
+      if (!response.ok) {
+        throw new Error(`Erro no download direto: ${response.statusText}`)
+      }
+      
+      // Salvar arquivo
+      const arrayBuffer = await response.arrayBuffer()
+      const buffer = Buffer.from(arrayBuffer)
+      await fs.writeFile(destinationPath, buffer)
+      
+      console.log(`✅ Backup baixado diretamente com sucesso: ${destinationPath}`)
+      return true
+    } catch (error) {
+      console.error('❌ Erro no download direto do backup:', error)
+      throw error
+    }
+  }
+
+  /**
+   * Baixa um backup da nuvem (método original com fallback para download direto)
    */
   async downloadBackup(backupId: string, destinationPath: string): Promise<boolean> {
     try {
@@ -295,21 +348,145 @@ class CloudBackupService {
       const saasApiUrl = licenseService.getSaasApiUrl()
 
       console.log(`📥 Iniciando download do backup: ${backupId}`)
+      console.log('🔑 CloudBackupService Download: LicenseInfo:', { 
+        hasLicenseKey: !!licenseInfo.licenseKey, 
+        hasDeviceId: !!licenseInfo.deviceId,
+        licenseKeyPrefix: licenseInfo.licenseKey?.substring(0, 10) + '...',
+        deviceId: licenseInfo.deviceId
+      })
 
       // Solicitar URL de download
       const fetch = require('node-fetch')
-      const response = await fetch(`${saasApiUrl}/cloud-backups/${backupId}/download`, {
+      const url = `${saasApiUrl}/cloud-backups/${backupId}/download`
+      console.log('📡 CloudBackupService Download: Fazendo requisição POST para:', url)
+      
+      const headers = {
+        'Authorization': `Bearer ${licenseInfo.licenseKey}`,
+        'X-Device-ID': licenseInfo.deviceId
+      }
+      console.log('📋 CloudBackupService Download: Headers:', {
+        hasAuth: !!headers.Authorization,
+        hasDeviceId: !!headers['X-Device-ID'],
+        authPrefix: headers.Authorization?.substring(0, 20) + '...',
+        deviceId: headers['X-Device-ID']
+      })
+      
+      const response = await fetch(url, {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${licenseInfo.licenseKey}`,
-          'X-Device-ID': licenseInfo.deviceId
-        }
+        headers
       })
 
+      console.log('📨 CloudBackupService Download: Status da resposta:', response.status, response.statusText)
+
       if (!response.ok) {
-        throw new Error(`Erro ao solicitar download: ${response.statusText}`)
+        const errorText = await response.text()
+        console.error('❌ CloudBackupService Download: Erro na resposta:', errorText)
+        
+        // If it's an authorization error, try multiple retry strategies
+        if (response.status === 401) {
+          console.log('🔄 CloudBackupService: Erro 401 detectado, tentando estratégias de recuperação...')
+          
+          // Strategy 1: Simple retry with delay (sometimes it's just a timing issue)
+          console.log('🔄 CloudBackupService: Estratégia 1 - Retry simples...')
+          await new Promise(resolve => setTimeout(resolve, 2000))
+          
+          const simpleRetryResponse = await fetch(url, {
+            method: 'POST',
+            headers
+          })
+          
+          console.log('📨 CloudBackupService: Status do retry simples:', simpleRetryResponse.status)
+          
+          if (simpleRetryResponse.ok) {
+            const { downloadUrl } = await simpleRetryResponse.json()
+            console.log('✅ CloudBackupService: Retry simples funcionou! URL obtida:', downloadUrl.substring(0, 50) + '...')
+            
+            // Download the file
+            const downloadResponse = await fetch(downloadUrl)
+            if (!downloadResponse.ok) {
+              throw new Error(`Erro no download: ${downloadResponse.statusText}`)
+            }
+            
+            const buffer = await downloadResponse.arrayBuffer()
+            await fs.writeFile(destinationPath, Buffer.from(buffer))
+            
+            console.log(`✅ Download concluído com sucesso após retry simples: ${destinationPath}`)
+            return true
+          }
+          
+          // Strategy 2: Force license validation and retry
+          console.log('🔄 CloudBackupService: Estratégia 2 - Validação de licença...')
+          try {
+            await licenseService.validateLicense()
+            await new Promise(resolve => setTimeout(resolve, 1000))
+            
+            const validationRetryResponse = await fetch(url, {
+              method: 'POST',
+              headers
+            })
+            
+            console.log('📨 CloudBackupService: Status após validação:', validationRetryResponse.status)
+            
+            if (validationRetryResponse.ok) {
+              const { downloadUrl } = await validationRetryResponse.json()
+              console.log('✅ CloudBackupService: Validação funcionou! URL obtida:', downloadUrl.substring(0, 50) + '...')
+              
+              // Download the file
+              const downloadResponse = await fetch(downloadUrl)
+              if (!downloadResponse.ok) {
+                throw new Error(`Erro no download: ${downloadResponse.statusText}`)
+              }
+              
+              const buffer = await downloadResponse.arrayBuffer()
+              await fs.writeFile(destinationPath, Buffer.from(buffer))
+              
+              console.log(`✅ Download concluído com sucesso após validação: ${destinationPath}`)
+              return true
+            }
+          } catch (validationError) {
+            console.warn('⚠️ CloudBackupService: Validação de licença falhou:', validationError)
+          }
+          
+          // Strategy 3: Multiple quick retries (sometimes the server needs a moment)
+          console.log('🔄 CloudBackupService: Estratégia 3 - Múltiplas tentativas rápidas...')
+          for (let i = 0; i < 3; i++) {
+            await new Promise(resolve => setTimeout(resolve, 1500 * (i + 1)))
+            
+            console.log(`🔄 CloudBackupService: Tentativa ${i + 1}/3...`)
+            const quickRetryResponse = await fetch(url, {
+              method: 'POST',
+              headers
+            })
+            
+            console.log(`📨 CloudBackupService: Status tentativa ${i + 1}:`, quickRetryResponse.status)
+            
+            if (quickRetryResponse.ok) {
+              const { downloadUrl } = await quickRetryResponse.json()
+              console.log(`✅ CloudBackupService: Tentativa ${i + 1} funcionou! URL obtida:`, downloadUrl.substring(0, 50) + '...')
+              
+              // Download the file
+              const downloadResponse = await fetch(downloadUrl)
+              if (!downloadResponse.ok) {
+                throw new Error(`Erro no download: ${downloadResponse.statusText}`)
+              }
+              
+              const buffer = await downloadResponse.arrayBuffer()
+              await fs.writeFile(destinationPath, Buffer.from(buffer))
+              
+              console.log(`✅ Download concluído com sucesso na tentativa ${i + 1}: ${destinationPath}`)
+              return true
+            }
+          }
+          
+          // If all strategies failed, throw error
+          console.error('❌ CloudBackupService: Todas as estratégias de recuperação falharam')
+          throw new Error(`Erro ao solicitar download após múltiplas tentativas: ${response.statusText}`)
+        } else {
+          throw new Error(`Erro ao solicitar download: ${response.statusText}`)
+        }
       }
 
+      // If we reach here, the first request was successful
       const { downloadUrl } = await response.json()
 
       // Baixar o arquivo
@@ -329,6 +506,84 @@ class CloudBackupService {
     } catch (error) {
       console.error('❌ Erro no download do backup:', error)
       throw error
+    }
+  }
+
+  /**
+   * Baixa um backup para um local temporário (usado para restauração)
+   */
+  async downloadBackupToTemp(backupId: string): Promise<{ success: boolean; filePath?: string; error?: string }> {
+    try {
+      if (!await this.isServiceAvailable()) {
+        return {
+          success: false,
+          error: 'Serviço de backup não disponível'
+        }
+      }
+
+      const licenseInfo = licenseService.getLicenseInfo()
+      if (!licenseInfo) {
+        return {
+          success: false,
+          error: 'Informações de licença não disponíveis'
+        }
+      }
+
+      const saasApiUrl = licenseService.getSaasApiUrl()
+      const tempPath = require('path').join(app.getPath('temp'), `mmosinal_restore_${backupId}.mmosinal`)
+
+      console.log(`📥 Baixando backup para restauração: ${backupId} -> ${tempPath}`)
+
+      const fetch = require('node-fetch')
+      const url = `${saasApiUrl}/cloud-backups/${backupId}/download`
+      
+      const headers = {
+        'Authorization': `Bearer ${licenseInfo.licenseKey}`,
+        'X-Device-ID': licenseInfo.deviceId
+      }
+      
+      const response = await fetch(url, {
+        method: 'POST',
+        headers
+      })
+
+      if (!response.ok) {
+        const errorText = await response.text()
+        console.error('❌ Erro ao solicitar download temporário:', errorText)
+        return {
+          success: false,
+          error: `Erro ao solicitar download: ${response.statusText}`
+        }
+      }
+
+      const { downloadUrl } = await response.json()
+
+      // Baixar o arquivo
+      const downloadResponse = await fetch(downloadUrl)
+      if (!downloadResponse.ok) {
+        return {
+          success: false,
+          error: `Erro no download: ${downloadResponse.statusText}`
+        }
+      }
+
+      // Salvar arquivo temporário
+      const arrayBuffer = await downloadResponse.arrayBuffer()
+      const buffer = Buffer.from(arrayBuffer)
+      await fs.writeFile(tempPath, buffer)
+
+      console.log(`✅ Backup baixado para local temporário: ${tempPath}`)
+      return {
+        success: true,
+        filePath: tempPath
+      }
+
+    } catch (error) {
+      console.error('❌ Erro no download temporário:', error)
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Erro desconhecido'
+      }
     }
   }
 

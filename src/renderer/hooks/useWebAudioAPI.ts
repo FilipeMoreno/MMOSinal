@@ -1,5 +1,4 @@
-// Web Audio API implementation for MMOSinal audio playback
-// Replaces HTML Audio Element with Web Audio API for better performance and control
+// CÓDIGO CORRIGIDO para src/renderer/hooks/useWebAudioAPI.ts
 
 import { useEffect, useRef, useCallback } from 'react'
 
@@ -398,21 +397,20 @@ export const useWebAudioAPI = () => {
       }
     }
 
+    // NOVO: Adicionado um manipulador de eventos para o evento `audio-preload`
     const handlePreload = async (data: { filePath: string; volume: number; position: number }) => {
       console.log('🎵 Web Audio API received preload command:', data)
       try {
         const encodedPath = encodeURIComponent(data.filePath)
         const audioUrl = `mmosinal-audio://${encodedPath}`
         
-        // Just load the buffer into cache, don't play
-        await webAudioManager.loadAudioBuffer(audioUrl)
+        // Carrega o buffer de áudio na memória cache
+        const audioBuffer = await webAudioManager.loadAudioBuffer(audioUrl)
         
-        // Update position in main process
+        // Atualiza a posição e a duração no estado do WebAudioManager sem iniciar a reprodução.
+        // Isso garantirá que o `getState` retorne os valores corretos.
         if (window.electronAPI?.audio?.updatePosition) {
-          const buffer = (webAudioManager as any).bufferCache[audioUrl]
-          if (buffer) {
-            window.electronAPI.audio.updatePosition(data.position, buffer.duration)
-          }
+          window.electronAPI.audio.updatePosition(data.position, audioBuffer.duration)
         }
       } catch (error) {
         console.error('💥 Web Audio API preload error:', error)
@@ -464,6 +462,7 @@ export const useWebAudioAPI = () => {
 
     // Register IPC event handlers
     const removePlay = window.electronAPI.audioEvents.onPlay(handlePlay)
+    // NOVO: Registra o manipulador de eventos para o preload
     const removePreload = window.electronAPI.audioEvents.onPreload(handlePreload)
     const removePause = window.electronAPI.audioEvents.onPause(handlePause)
     const removeResume = window.electronAPI.audioEvents.onResume(handleResume)
@@ -473,7 +472,7 @@ export const useWebAudioAPI = () => {
 
     return () => {
       removePlay()
-      removePreload()
+      removePreload() // NOVO: Remove o listener do preload no cleanup
       removePause()
       removeResume()
       removeStop()

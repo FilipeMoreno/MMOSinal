@@ -1,5 +1,5 @@
 import React from 'react'
-import { Play, Pause, Square, SkipBack, SkipForward, Volume2 } from 'lucide-react'
+import { Play, Pause, Square, SkipBack, SkipForward, Volume2, Loader2 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Button } from './ui/button'
 import { Slider } from './ui/slider'
@@ -21,18 +21,14 @@ interface AudioPlayerProps {
 }
 
 export function AudioPlayer({ currentFolder = 'sinal', isScheduledPlayback = false }: AudioPlayerProps) {
-  const [audioState, setAudioState] = React.useState<AudioState>({
-    isPlaying: false,
-    volume: 80,
-    position: 0,
-    duration: 0,
-    isPaused: false
-  })
+  // Inicializamos o estado como nulo para indicar que os dados ainda não foram carregados.
+  const [audioState, setAudioState] = React.useState<AudioState | null>(null)
   const [currentSong, setCurrentSong] = React.useState<Song | null>(null)
   const [showScheduleSeeker, setShowScheduleSeeker] = React.useState(true)
   const [hasResumeAvailable, setHasResumeAvailable] = React.useState(false)
+  const [isLoading, setIsLoading] = React.useState(true) // Novo estado de carregamento
 
-  // Atualiza o estado do áudio periodicamente
+  // Atualiza o estado do áudio periodicamente.
   React.useEffect(() => {
     const updateAudioState = async () => {
       if (!window.electronAPI?.audio) return
@@ -42,24 +38,26 @@ export function AudioPlayer({ currentFolder = 'sinal', isScheduledPlayback = fal
         const song = await window.electronAPI.audio.getCurrentSong()
         const resumeAvailable = await window.electronAPI.audio.hasResumeAvailable()
         
+        // Sincroniza o estado apenas quando os dados estão completos.
         setAudioState(state)
         setCurrentSong(song)
         setHasResumeAvailable(resumeAvailable)
+        setIsLoading(false) // Desativa o estado de carregamento após a primeira atualização.
       } catch (error) {
         console.error('Error updating audio state:', error)
       }
     }
 
-    // Atualiza mais frequentemente para melhor responsividade
-    const interval = setInterval(updateAudioState, 250)
-    
-    // Atualização inicial
+    // A atualização inicial é feita imediatamente.
     updateAudioState()
+    
+    // As atualizações subsequentes ocorrem a cada 250ms.
+    const interval = setInterval(updateAudioState, 250)
 
     return () => clearInterval(interval)
   }, [])
 
-  // Load schedule seeker setting
+  // Carrega a configuração do seeker.
   React.useEffect(() => {
     const loadSetting = async () => {
       if (!window.electronAPI?.database) return
@@ -79,15 +77,15 @@ export function AudioPlayer({ currentFolder = 'sinal', isScheduledPlayback = fal
     if (!window.electronAPI?.audio) return
 
     try {
-      if (audioState.isPlaying) {
+      if (audioState?.isPlaying) {
         await window.electronAPI.audio.pause()
-      } else if (audioState.isPaused) {
+      } else if (audioState?.isPaused) {
         await window.electronAPI.audio.resume()
       } else if (hasResumeAvailable) {
-        // Se há música pausada disponível, retoma ela
+        // Se há música pausada disponível, retoma ela.
         await window.electronAPI.audio.resumeLastSong()
       } else {
-        // Inicia reprodução da pasta atual
+        // Inicia reprodução da pasta atual.
         await window.electronAPI.audio.playFromFolder(currentFolder)
       }
     } catch (error) {
@@ -144,23 +142,47 @@ export function AudioPlayer({ currentFolder = 'sinal', isScheduledPlayback = fal
     try {
       const volume = value[0]
       await window.electronAPI.audio.setVolume(volume)
-      setAudioState(prev => ({ ...prev, volume }))
+      setAudioState(prev => prev ? ({ ...prev, volume }) : null)
     } catch (error) {
       console.error('Error setting volume:', error)
     }
   }
 
   const formatTime = (seconds: number): string => {
+    if (seconds < 0) seconds = 0
     const minutes = Math.floor(seconds / 60)
     const remainingSeconds = Math.floor(seconds % 60)
     return `${minutes}:${remainingSeconds.toString().padStart(2, '0')}`
   }
   
+  const handleSeek = async (value: number[]) => {
+    if (!window.electronAPI?.audio || audioState?.duration === 0) return
+
+    try {
+      const newPosition = (value[0] / 100) * (audioState?.duration || 0)
+      await window.electronAPI.audio.seek(newPosition)
+      // Atualiza posição localmente para responsividade imediata
+      setAudioState(prev => prev ? ({ ...prev, position: newPosition }) : null)
+      console.log('Seeked to position:', newPosition)
+    } catch (error) {
+      console.error('Error seeking:', error)
+    }
+  }
+  
+  // Exibe um carregador enquanto os dados não são carregados
+  if (isLoading || !audioState) {
+    return (
+      <Card className="w-full">
+        <CardContent className="flex items-center justify-center py-8">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        </CardContent>
+      </Card>
+    )
+  }
+  
   // Se é reprodução agendada e a configuração está desabilitada, não mostra os controles
   const shouldShowControls = !isScheduledPlayback || showScheduleSeeker
   
-  // Only show the player if it's for scheduled playback and current audio is scheduled,
-  // OR if there is no current audio but we have resume available (which would be scheduled)
   const shouldShowPlayer = !audioState.isPlaying && !audioState.isPaused ? hasResumeAvailable : 
                           audioState.executionType === 'scheduled'
 
@@ -213,19 +235,7 @@ export function AudioPlayer({ currentFolder = 'sinal', isScheduledPlayback = fal
             <div className="space-y-2">
               <Slider
                 value={[audioState.duration > 0 ? (audioState.position / audioState.duration) * 100 : 0]}
-                onValueChange={async (value) => {
-                  if (audioState.duration > 0 && window.electronAPI?.audio?.seek) {
-                    const newPosition = (value[0] / 100) * audioState.duration
-                    try {
-                      await window.electronAPI.audio.seek(newPosition)
-                      // Atualiza posição localmente para responsividade imediata
-                      setAudioState(prev => ({ ...prev, position: newPosition }))
-                      console.log('Seeked to position:', newPosition)
-                    } catch (error) {
-                      console.error('Error seeking:', error)
-                    }
-                  }
-                }}
+                onValueChange={handleSeek}
                 max={100}
                 step={0.1}
                 className="w-full cursor-pointer"

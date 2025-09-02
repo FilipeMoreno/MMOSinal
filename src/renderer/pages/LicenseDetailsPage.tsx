@@ -88,7 +88,8 @@ export default function LicenseDetailsPage({ onNavigateBack }: LicenseDetailsPag
       setError('')
       
       if (window.electronAPI?.license) {
-        await window.electronAPI.license.openActivationFlow()
+        // Open SaaS dashboard for license management
+        await window.electronAPI.license.openSaaSDashboard()
         
         // Aguarda um tempo e verifica se a licença foi ativada
         setTimeout(async () => {
@@ -97,8 +98,8 @@ export default function LicenseDetailsPage({ onNavigateBack }: LicenseDetailsPag
         }, 5000)
       }
     } catch (error) {
-      setError('Erro ao abrir fluxo de ativação')
-      console.error('Error opening activation flow:', error)
+      setError('Erro ao abrir painel de licenças')
+      console.error('Error opening SaaS dashboard:', error)
       setIsProcessing(false)
     }
   }

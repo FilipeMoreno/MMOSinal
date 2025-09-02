@@ -514,12 +514,18 @@ export function SettingsManager({ onThemeChange, currentTheme = 'light', onShort
 
   const handleOpenActivation = async () => {
     try {
-      await window.electronAPI?.license?.openActivationFlow()
+      // Open SaaS dashboard for license management
+      await window.electronAPI?.license?.openSaaSDashboard()
+      toast({
+        title: "Dashboard Aberto",
+        description: "Painel SaaS aberto para gerenciamento de licenças",
+        variant: "default",
+      })
     } catch (error) {
-      console.error('Error opening activation flow:', error)
+      console.error('Error opening SaaS dashboard:', error)
       toast({
         title: "Erro",
-        description: "Não foi possível abrir o fluxo de ativação",
+        description: "Não foi possível abrir o painel SaaS",
         variant: "destructive",
       })
     }

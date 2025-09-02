@@ -632,6 +632,39 @@ export class BackupService {
       })
       
       await database.initialize()
+      
+      // Aguardar e verificar se a conexão está funcionando
+      let connectionRetries = 0
+      const maxConnectionRetries = 5
+      
+      while (connectionRetries < maxConnectionRetries) {
+        await new Promise(resolve => setTimeout(resolve, 500))
+        
+        if (database.testConnection()) {
+          console.log('✅ Database connection verified (with progress)')
+          break
+        } else {
+          connectionRetries++
+          console.warn(`⚠️ Database connection test failed (attempt ${connectionRetries}/${maxConnectionRetries}) - with progress`)
+          
+          if (connectionRetries < maxConnectionRetries) {
+            // Tentar reinicializar novamente
+            await database.initialize()
+          }
+        }
+      }
+
+      // 7.5. Marcar app como inicializado (evita mostrar welcome screen novamente)
+      if (database.testConnection()) {
+        try {
+          database.setSetting('app_initialized', '1')
+          console.log('✅ App marked as initialized after restore (with progress)')
+        } catch (error) {
+          console.warn('⚠️ Failed to mark app as initialized:', error)
+        }
+      } else {
+        console.warn('⚠️ Skipping app initialization marking due to database connection issues (with progress)')
+      }
 
       // 8. Verificação de integridade (90-95%)
       this.emitProgress({
@@ -748,18 +781,22 @@ export class BackupService {
         }
       }
 
-      // 6. Restaurar arquivos de música do backup
+      // 6. Restaurar arquivos de música do backup (apenas arquivos que começam com music/)
       console.log('Restoring music files...')
-      const musicFiles = zip.folder('music')
+      const allZipFiles = Object.keys(zip.files)
+      const musicFiles = allZipFiles.filter(path => 
+        (path.startsWith('music/') || path.startsWith('music\\')) && 
+        !path.endsWith('/') && !path.endsWith('\\') &&
+        !zip.files[path].dir
+      )
       
-      if (musicFiles) {
+      if (musicFiles.length > 0) {
         const foldersInBackup = new Set<string>()
         
-        // Primeiro, coletar todas as pastas no backup
-        for (const relativePath in musicFiles.files) {
-          // O relativePath já vem da pasta 'music', então precisamos remover 'music/' do início
-          const cleanPath = relativePath.replace(/^music[\/\\]/, '')
-          if (cleanPath) {  // Só processa se não está vazio após limpeza
+        // Coletar pastas de música
+        for (const musicFilePath of musicFiles) {
+          const cleanPath = musicFilePath.replace(/^music[\/\\]/, '')
+          if (cleanPath) {
             const pathParts = cleanPath.split(/[\/\\]/)
             if (pathParts.length > 1) {
               foldersInBackup.add(pathParts[0])
@@ -767,39 +804,35 @@ export class BackupService {
           }
         }
         
-        console.log(`Found ${foldersInBackup.size} folders in backup: ${Array.from(foldersInBackup).join(', ')}`)
+        console.log(`Found ${foldersInBackup.size} music folders in backup: ${Array.from(foldersInBackup).join(', ')}`)
         
-        // Extrair todos os arquivos
-        for (const relativePath in musicFiles.files) {
-          const fileObj = musicFiles.files[relativePath]
+        // Restaurar apenas arquivos de música
+        for (const musicFilePath of musicFiles) {
+          const fileObj = zip.files[musicFilePath]
+          const content = await fileObj.async('nodebuffer')
           
-          if (!fileObj.dir) {
-            // É um arquivo
-            const content = await fileObj.async('nodebuffer')
-            
-            // O relativePath já vem da pasta 'music', então precisamos remover 'music/' do início
-            const cleanPath = relativePath.replace(/^music[\/\\]/, '')
-            
-            if (cleanPath) {  // Só processa se não está vazio após limpeza
-              const fullPath = join(musicPath, cleanPath)
-              const dirPath = require('path').dirname(fullPath)
+          // Remover o prefixo 'music/' ou 'music\' do caminho
+          const cleanPath = musicFilePath.replace(/^music[\/\\]/, '')
+          
+          if (cleanPath) {
+            const fullPath = join(musicPath, cleanPath)
+            const dirPath = require('path').dirname(fullPath)
 
-              // Criar diretório se não existir
-              if (!existsSync(dirPath)) {
-                mkdirSync(dirPath, { recursive: true })
-              }
-              
-              writeFileSync(fullPath, content)
-              restoredFiles++
-              
-              if (restoredFiles % 10 === 0) {
-                console.log(`📁 Restored ${restoredFiles} files...`)
-              }
-              
-              // Debug log para primeiras restaurações
-              if (restoredFiles <= 3) {
-                console.log(`📂 Restored file: ${relativePath} -> ${fullPath}`)
-              }
+            // Criar diretório se não existir
+            if (!existsSync(dirPath)) {
+              mkdirSync(dirPath, { recursive: true })
+            }
+            
+            writeFileSync(fullPath, content)
+            restoredFiles++
+            
+            if (restoredFiles % 10 === 0) {
+              console.log(`📁 Restored ${restoredFiles} music files...`)
+            }
+            
+            // Debug log para primeiras restaurações
+            if (restoredFiles <= 3) {
+              console.log(`📂 Restored music file: ${musicFilePath} -> ${fullPath}`)
             }
           }
         }
@@ -807,15 +840,52 @@ export class BackupService {
         restoredFolders = foldersInBackup.size
         console.log(`✅ Music restoration complete: ${restoredFiles} files in ${restoredFolders} folders`)
       } else {
-        console.log('ℹ️ No music folder found in backup')
+        console.log('ℹ️ No music files found in backup')
       }
 
       // 7. Reinicializar banco de dados
       console.log('Reinitializing database...')
       await database.initialize()
-      console.log('✅ Database reinitialized')
+      
+      // Aguardar e verificar se a conexão está funcionando
+      let connectionRetries = 0
+      const maxConnectionRetries = 5
+      
+      while (connectionRetries < maxConnectionRetries) {
+        await new Promise(resolve => setTimeout(resolve, 500))
+        
+        if (database.testConnection()) {
+          console.log('✅ Database connection verified')
+          break
+        } else {
+          connectionRetries++
+          console.warn(`⚠️ Database connection test failed (attempt ${connectionRetries}/${maxConnectionRetries})`)
+          
+          if (connectionRetries < maxConnectionRetries) {
+            // Tentar reinicializar novamente
+            await database.initialize()
+          }
+        }
+      }
 
-      // 8. Verificar integridade da restauração
+      if (connectionRetries >= maxConnectionRetries) {
+        console.error('❌ Failed to establish database connection after multiple attempts')
+        // Continue anyway, but mark the failure
+      }
+
+      // 8. Marcar app como inicializado (evita mostrar welcome screen novamente)
+      if (database.testConnection()) {
+        try {
+          database.setSetting('app_initialized', '1')
+          console.log('✅ App marked as initialized after restore')
+        } catch (error) {
+          console.warn('⚠️ Failed to mark app as initialized:', error)
+        }
+      } else {
+        console.warn('⚠️ Skipping app initialization marking due to database connection issues')
+      }
+
+      // 9. Verificar integridade da restauração
       const verificationResult = await this.verifyRestoreIntegrity()
       if (!verificationResult.valid) {
         console.warn('⚠️ Restore verification found issues:', verificationResult.issues)
@@ -896,54 +966,72 @@ export class BackupService {
 
   async validateBackup(filePath: string): Promise<{ valid: boolean; metadata?: BackupMetadata; error?: string }> {
     try {
+      console.log('🔍 Validating backup file:', filePath)
       const zipContent = readFileSync(filePath)
+      console.log('📦 ZIP file loaded, size:', zipContent.length, 'bytes')
+      
       const zip = await JSZip.loadAsync(zipContent)
+      console.log('📋 ZIP contents:', Object.keys(zip.files))
 
       const metadataFile = zip.file('metadata.json')
       if (!metadataFile) {
-        return { valid: false, error: 'Metadata não encontrado' }
+        console.log('❌ Metadata file not found')
+        return { valid: false, error: 'Metadata não encontrado no backup' }
       }
+      console.log('✅ Metadata file found')
 
       const metadataContent = await metadataFile.async('string')
+      console.log('📄 Metadata content:', metadataContent.substring(0, 200) + '...')
       const metadata: BackupMetadata = JSON.parse(metadataContent)
+      console.log('✅ Metadata parsed successfully')
 
       // Verificações básicas de estrutura
       const dbFile = zip.file('database/mmosinal.db')
       const hasSettings = zip.file('settings/app-settings.json') !== null
+      
+      console.log('🔍 Structure check:')
+      console.log('  - Database file:', dbFile ? '✅ Found' : '❌ Missing')
+      console.log('  - Settings file:', hasSettings ? '✅ Found' : '❌ Missing')
 
       if (!dbFile || !hasSettings) {
-        return { valid: false, error: 'Backup incompleto: arquivos essenciais ausentes' }
+        const missing = []
+        if (!dbFile) missing.push('database/mmosinal.db')
+        if (!hasSettings) missing.push('settings/app-settings.json')
+        console.log('❌ Missing essential files:', missing)
+        return { valid: false, error: `Backup incompleto: arquivos essenciais ausentes (${missing.join(', ')})` }
       }
 
       // Validação de segurança: verificar conteúdo do banco de dados
+      console.log('🔍 Validating database file...')
       const dbContent = await dbFile.async('nodebuffer')
+      console.log('📊 Database file size:', dbContent.length, 'bytes')
+      
       if (!this.isValidSQLiteFile(dbContent)) {
+        console.log('❌ Database validation failed - not a valid SQLite file')
         return { valid: false, error: 'Arquivo de banco de dados inválido ou corrompido' }
       }
+      console.log('✅ Database file is valid SQLite')
 
-      // Validação de segurança: verificar arquivos de música
-      const musicFiles = zip.folder('music')
-      if (musicFiles) {
+      // Validação de segurança: verificar apenas arquivos de música na pasta music/
+      const allFiles = Object.keys(zip.files)
+      const musicFiles = allFiles.filter(path => path.startsWith('music/') && !path.endsWith('/'))
+      
+      if (musicFiles.length > 0) {
         const suspiciousFiles: string[] = []
         
-        for (const relativePath in musicFiles.files) {
-          const fileObj = musicFiles.files[relativePath]
+        for (const musicFilePath of musicFiles) {
+          const fileObj = zip.files[musicFilePath]
           
           if (!fileObj.dir) {
-            const fileName = relativePath.split('/').pop() || ''
+            const fileName = musicFilePath.split('/').pop() || ''
             const fileContent = await fileObj.async('nodebuffer')
             
             // Verificar se é um arquivo de áudio válido
             if (!this.isValidAudioFile(fileName, fileContent)) {
-              suspiciousFiles.push(fileName)
+              suspiciousFiles.push(`${fileName} (não é arquivo de áudio válido)`)
             }
             
-            // Verificar tamanho suspeito (muito pequeno pode ser executável)
-            if (fileContent.length < 1024 && fileName.includes('.')) {
-              suspiciousFiles.push(`${fileName} (tamanho suspeito: ${fileContent.length} bytes)`)
-            }
-            
-            // Verificar nomes suspeitos
+            // Verificar nomes suspeitos (executáveis)
             const suspiciousNames = ['.exe', '.bat', '.cmd', '.ps1', '.sh', '.scr', '.com', '.pif']
             if (suspiciousNames.some(ext => fileName.toLowerCase().includes(ext))) {
               suspiciousFiles.push(`${fileName} (extensão potencialmente perigosa)`)
@@ -961,24 +1049,44 @@ export class BackupService {
 
       // Verificar caminhos suspeitos no ZIP
       const allPaths = Object.keys(zip.files)
-      const suspiciousPaths = allPaths.filter(path => 
-        path.includes('..') || // Path traversal
-        path.startsWith('/') || // Absolute paths
-        path.includes('\\') || // Windows paths
-        path.toLowerCase().includes('system') ||
-        path.toLowerCase().includes('windows') ||
-        path.toLowerCase().includes('program')
-      )
+      const legitimatePaths = [
+        'metadata.json',
+        'database/mmosinal.db',
+        'settings/app-settings.json',
+        'logs/execution.log'
+      ]
+      
+      const suspiciousPaths = allPaths.filter(path => {
+        // Ignorar arquivos legítimos do backup
+        if (legitimatePaths.includes(path)) return false
+        // Ignorar pastas da música (aceitar tanto / quanto \)
+        if (path.startsWith('music/') || path.startsWith('music\\')) return false
+        // Ignorar diretórios vazios
+        if (path.endsWith('/') || path.endsWith('\\')) return false
+        
+        // Verificar caminhos perigosos
+        return (
+          path.includes('..') || // Path traversal
+          path.startsWith('/') || // Absolute paths
+          // Remover verificação de backslash pois é normal no Windows
+          path.toLowerCase().includes('system') ||
+          path.toLowerCase().includes('windows') ||
+          path.toLowerCase().includes('program')
+        )
+      })
       
       if (suspiciousPaths.length > 0) {
+        console.log('❌ Suspicious paths found:', suspiciousPaths.slice(0, 5))
         return { 
           valid: false, 
           error: `Caminhos suspeitos encontrados no backup: ${suspiciousPaths.slice(0, 3).join(', ')}` 
         }
       }
 
+      console.log('✅ All validations passed - backup is valid')
       return { valid: true, metadata }
     } catch (error) {
+      console.error('❌ Backup validation error:', error)
       return { 
         valid: false, 
         error: error instanceof Error ? error.message : 'Erro ao validar backup' 

@@ -1,9 +1,13 @@
 {
+  "/api/auth/[...nextauth]/route": "app/api/auth/[...nextauth]/route.js",
   "/auth/login/page": "app/auth/login/page.js",
-  "/api/cloud-backups/list/route": "app/api/cloud-backups/list/route.js",
-  "/api/cloud-backups/storage-info/route": "app/api/cloud-backups/storage-info/route.js",
-  "/dashboard/page": "app/dashboard/page.js",
+  "/api/licenses/route": "app/api/licenses/route.js",
+  "/api/billing/route": "app/api/billing/route.js",
+  "/api/licenses/validate/route": "app/api/licenses/validate/route.js",
+  "/api/licenses/status/route": "app/api/licenses/status/route.js",
+  "/dashboard/licenses/page": "app/dashboard/licenses/page.js",
   "/dashboard/backups/page": "app/dashboard/backups/page.js",
-  "/admin/dashboard/page": "app/admin/dashboard/page.js",
-  "/admin/backups/page": "app/admin/backups/page.js"
+  "/dashboard/settings/page": "app/dashboard/settings/page.js",
+  "/dashboard/page": "app/dashboard/page.js",
+  "/dashboard/billing/page": "app/dashboard/billing/page.js"
 }

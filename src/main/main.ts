@@ -252,6 +252,14 @@ const createMenu = (): void => {
           }
         },
         {
+          label: 'Suporte',
+          click: () => {
+            if (mainWindow && mainWindow.webContents) {
+              mainWindow.webContents.send('navigate-to-tab', 'support')
+            }
+          }
+        },
+        {
           label: 'Verificar Atualização',
           click: async () => {
             if (updateService) {
@@ -391,7 +399,7 @@ const createWindow = (): void => {
     mainWindow.loadURL('http://localhost:3000')
     mainWindow.webContents.openDevTools()
   } else {
-    mainWindow.loadFile(join(__dirname, '../dist-renderer/index.html'))
+    mainWindow.loadFile(join(__dirname, '../../dist-renderer/index.html'))
   }
 
   mainWindow.once('ready-to-show', () => {
@@ -787,6 +795,46 @@ ipcMain.handle('window-set-title', async (_, title: string) => {
   }
 })
 
+// Dialog handlers
+ipcMain.handle('dialog-show-save-dialog', async (_, options: any) => {
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      const result = await dialog.showSaveDialog(mainWindow, options)
+      return result
+    }
+    return { canceled: true }
+  } catch (error) {
+    console.error('Error showing save dialog:', error)
+    return { canceled: true, error: error instanceof Error ? error.message : 'Unknown error' }
+  }
+})
+
+ipcMain.handle('dialog-show-open-dialog', async (_, options: any) => {
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      const result = await dialog.showOpenDialog(mainWindow, options)
+      return result
+    }
+    return { canceled: true, filePaths: [] }
+  } catch (error) {
+    console.error('Error showing open dialog:', error)
+    return { canceled: true, filePaths: [], error: error instanceof Error ? error.message : 'Unknown error' }
+  }
+})
+
+ipcMain.handle('dialog-show-message-box', async (_, options: any) => {
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      const result = await dialog.showMessageBox(mainWindow, options)
+      return result
+    }
+    return { response: 0, checkboxChecked: false }
+  } catch (error) {
+    console.error('Error showing message box:', error)
+    return { response: 0, checkboxChecked: false, error: error instanceof Error ? error.message : 'Unknown error' }
+  }
+})
+
 // Auto launch functionality
 ipcMain.handle('app-set-auto-launch', async (_, enable: boolean) => {
   try {
@@ -904,15 +952,6 @@ ipcMain.handle('db-set-setting', async (_, key: string, value: string) => {
   return true
 })
 
-ipcMain.handle('settings-is-first-run', () => {
-  try {
-    const isDone = database.getSetting('first_run_done')
-    return isDone !== '1'
-  } catch (error) {
-    console.error('Error checking first run status:', error)
-    return true // Assume first run on error
-  }
-})
 
 ipcMain.handle('settings-set-first-run-done', () => {
   try {
@@ -1776,20 +1815,60 @@ ipcMain.handle('cloud-backup-upload', async (event, filePath: string, customName
 
 ipcMain.handle('cloud-backup-list', async () => {
   try {
-    return await cloudBackupService.listBackups()
+    console.log('🔍 IPC: Listando backups da nuvem...')
+    const result = await cloudBackupService.listBackups()
+    console.log('📦 IPC: Resultado da listagem:', JSON.stringify(result, null, 2))
+    return { success: true, ...result }
   } catch (error) {
-    throw error
+    console.error('❌ IPC: Erro ao listar backups:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Erro desconhecido', backups: [] }
   }
 })
 
 ipcMain.handle('cloud-backup-download', async (_, backupId: string, destinationPath: string) => {
   try {
+    console.log('🔍 IPC: Baixando backup da nuvem:', backupId, '→', destinationPath)
     const success = await cloudBackupService.downloadBackup(backupId, destinationPath)
+    console.log('✅ IPC: Download concluído com sucesso:', success)
     return { success }
   } catch (error) {
+    console.error('❌ IPC: Erro no download do backup:', error)
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error'
     return { 
       success: false, 
-      error: error instanceof Error ? error.message : 'Unknown error' 
+      error: errorMessage
+    }
+  }
+})
+
+ipcMain.handle('cloud-backup-download-direct', async (_, downloadUrl: string, destinationPath: string) => {
+  try {
+    console.log('🔍 IPC: Download direto do backup:', downloadUrl, '→', destinationPath)
+    const success = await cloudBackupService.downloadBackupDirect(downloadUrl, destinationPath)
+    console.log('✅ IPC: Download direto concluído com sucesso:', success)
+    return { success }
+  } catch (error) {
+    console.error('❌ IPC: Erro no download direto:', error)
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error'
+    return { 
+      success: false, 
+      error: errorMessage
+    }
+  }
+})
+
+ipcMain.handle('cloud-backup-download-temp', async (_, backupId: string) => {
+  try {
+    console.log('🔍 IPC: Download temporário para restauração:', backupId)
+    const result = await cloudBackupService.downloadBackupToTemp(backupId)
+    console.log('✅ IPC: Download temporário resultado:', result)
+    return result
+  } catch (error) {
+    console.error('❌ IPC: Erro no download temporário:', error)
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error'
+    return { 
+      success: false, 
+      error: errorMessage
     }
   }
 })
@@ -2105,5 +2184,25 @@ ipcMain.handle('license-get-saas-api-url', async () => {
     return licenseService.getSaasApiUrl()
   } catch (error) {
     return ''
+  }
+})
+
+// Settings operations
+ipcMain.handle('settings-is-first-run', async () => {
+  try {
+    const isFirstRun = database.getSetting('app_initialized')
+    return !isFirstRun || isFirstRun !== '1'
+  } catch (error) {
+    return true
+  }
+})
+
+ipcMain.handle('settings-mark-initialized', async () => {
+  try {
+    database.setSetting('app_initialized', '1')
+    return true
+  } catch (error) {
+    console.error('Error marking app as initialized:', error)
+    return false
   }
 })

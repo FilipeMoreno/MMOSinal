@@ -20,6 +20,7 @@ const electronAPI = {
   settings: {
     isFirstRun: () => ipcRenderer.invoke('settings-is-first-run'),
     setFirstRunDone: () => ipcRenderer.invoke('settings-set-first-run-done'),
+    markInitialized: () => ipcRenderer.invoke('settings-mark-initialized')
   },
   
   // Database operations
@@ -338,13 +339,23 @@ const electronAPI = {
     upload: (filePath: string, customName?: string) => ipcRenderer.invoke('cloud-backup-upload', filePath, customName),
     list: () => ipcRenderer.invoke('cloud-backup-list'),
     download: (backupId: string, destinationPath: string) => ipcRenderer.invoke('cloud-backup-download', backupId, destinationPath),
+    downloadDirect: (downloadUrl: string, destinationPath: string) => ipcRenderer.invoke('cloud-backup-download-direct', downloadUrl, destinationPath),
+    downloadTemp: (backupId: string) => ipcRenderer.invoke('cloud-backup-download-temp', backupId),
     delete: (backupId: string) => ipcRenderer.invoke('cloud-backup-delete', backupId),
     getStorageInfo: () => ipcRenderer.invoke('cloud-backup-storage-info'),
     isAvailable: () => ipcRenderer.invoke('cloud-backup-is-available')
   },
 
+
   // Utility methods for API calls
-  fetch: (url: string, options?: RequestInit) => ipcRenderer.invoke('fetch', url, options)
+  fetch: (url: string, options?: RequestInit) => ipcRenderer.invoke('fetch', url, options),
+  
+  // Dialog operations
+  dialog: {
+    showSaveDialog: (options?: any) => ipcRenderer.invoke('dialog-show-save-dialog', options),
+    showOpenDialog: (options?: any) => ipcRenderer.invoke('dialog-show-open-dialog', options),
+    showMessageBox: (options?: any) => ipcRenderer.invoke('dialog-show-message-box', options)
+  }
 }
 
 // Expose the API to the renderer process

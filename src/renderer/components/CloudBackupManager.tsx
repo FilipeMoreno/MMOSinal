@@ -1,5 +1,5 @@
 import React from 'react'
-import { Cloud, Download, Trash2, RefreshCw, Calendar, HardDrive, AlertCircle, CheckCircle, X, Upload, Database } from 'lucide-react'
+import { Cloud, Download, Trash2, RefreshCw, Calendar, HardDrive, AlertCircle, CheckCircle, X, Upload, Database, RotateCcw } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Button } from './ui/button'
 import { Badge } from './ui/badge'
@@ -7,6 +7,7 @@ import { ScrollArea } from './ui/scroll-area'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog'
 import { Progress } from './ui/progress'
 import { useToast } from '../hooks/useToast'
+import { useConfirmDialog } from '../hooks/useConfirmDialog'
 
 interface CloudBackupItem {
   id: string
@@ -37,6 +38,7 @@ interface CloudBackupManagerProps {
 
 export function CloudBackupManager({ isLicensed }: CloudBackupManagerProps) {
   const { toast } = useToast()
+  const { confirm } = useConfirmDialog()
   const [backupData, setBackupData] = React.useState<BackupListResponse | null>(null)
   const [loading, setLoading] = React.useState(false)
   const [storageInfo, setStorageInfo] = React.useState({ used: 0, limit: 0, backupCount: 0 })
@@ -185,12 +187,11 @@ export function CloudBackupManager({ isLicensed }: CloudBackupManagerProps) {
       })
 
       // Choose download location
-      const { dialog } = window.electronAPI as any
-      if (!dialog) {
+      if (!window.electronAPI?.dialog) {
         throw new Error('Dialog API not available')
       }
 
-      const result = await dialog.showSaveDialog({
+      const result = await window.electronAPI.dialog.showSaveDialog({
         title: 'Salvar Backup',
         defaultPath: backup.fileName,
         filters: [
@@ -246,9 +247,15 @@ export function CloudBackupManager({ isLicensed }: CloudBackupManagerProps) {
   const deleteBackup = async (backup: CloudBackupItem) => {
     if (!window.electronAPI?.cloudBackup) return
 
-    if (!confirm(`Tem certeza que deseja excluir o backup "${backup.fileName}"? Esta ação não pode ser desfeita.`)) {
-      return
-    }
+    const confirmed = await confirm({
+      title: 'Excluir Backup',
+      description: `Tem certeza que deseja excluir o backup "${backup.fileName}"? Esta ação não pode ser desfeita.`,
+      confirmText: 'Excluir',
+      cancelText: 'Cancelar',
+      variant: 'destructive'
+    })
+
+    if (!confirmed) return
 
     try {
       const result = await window.electronAPI.cloudBackup.delete(backup.id)
@@ -268,6 +275,52 @@ export function CloudBackupManager({ isLicensed }: CloudBackupManagerProps) {
       toast({
         title: 'Erro ao Excluir',
         description: 'Não foi possível excluir o backup',
+        variant: 'destructive'
+      })
+    }
+  }
+
+  const restoreBackup = async (backup: CloudBackupItem) => {
+    if (!window.electronAPI?.cloudBackup) return
+
+    const confirmed = await confirm({
+      title: 'Restaurar Backup',
+      description: `Tem certeza que deseja restaurar o backup "${backup.fileName}"? Esta ação irá substituir todos os dados atuais pelos dados do backup selecionado. O aplicativo será reiniciado após a restauração.`,
+      confirmText: 'Restaurar',
+      cancelText: 'Cancelar',
+      variant: 'destructive'
+    })
+
+    if (!confirmed) return
+
+    try {
+      // First download the backup to a temporary location
+      const tempResult = await window.electronAPI.cloudBackup.downloadTemp(backup.id)
+      
+      if (!tempResult.success || !tempResult.filePath) {
+        throw new Error(tempResult.error || 'Erro ao baixar backup temporário')
+      }
+
+      // Then restore from the temporary file
+      if (window.electronAPI.backup?.restoreWithProgress) {
+        const result = await window.electronAPI.backup.restoreWithProgress(tempResult.filePath)
+        
+        if (result.success) {
+          toast({
+            title: 'Restauração Iniciada',
+            description: 'O backup está sendo restaurado. O aplicativo será reiniciado em breve.',
+          })
+        } else {
+          throw new Error(result.error || 'Erro ao restaurar backup')
+        }
+      } else {
+        throw new Error('API de restauração não disponível')
+      }
+    } catch (error) {
+      console.error('Error restoring backup:', error)
+      toast({
+        title: 'Erro na Restauração',
+        description: 'Não foi possível restaurar o backup da nuvem',
         variant: 'destructive'
       })
     }
@@ -461,6 +514,14 @@ export function CloudBackupManager({ isLicensed }: CloudBackupManagerProps) {
                           
                           {backup.status === 'uploaded' && (
                             <div className="flex gap-1">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => restoreBackup(backup)}
+                                title="Restaurar backup"
+                              >
+                                <RotateCcw className="h-4 w-4" />
+                              </Button>
                               <Button
                                 variant="outline"
                                 size="sm"
