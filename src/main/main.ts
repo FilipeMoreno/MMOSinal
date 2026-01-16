@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain, dialog, protocol, Menu, Tray, nativeImage } from 'electron'
 import { join } from 'path'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync, createReadStream, rmSync, renameSync } from 'fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync, createReadStream } from 'fs'
 import * as fs from 'fs'
 import { isDev } from './utils'
 import { database } from './database/database'
@@ -9,12 +9,8 @@ import { schedulerService } from './services/schedulerService'
 import { backupService } from './services/backupService'
 import { UpdateService } from './services/updateService'
 import { timeService } from './services/timeService'
-import { ErrorLogger, createError, ERROR_CODES } from '../shared/errorCodes'
+import { ErrorLogger } from '../shared/errorCodes'
 import { loggingService } from './services/loggingService'
-import { cloudBackupService } from './services/cloudBackupService'
-import { licenseService } from './services/licenseService'
-
-
 
 let mainWindow: BrowserWindow | null = null
 let updateService: UpdateService | null = null
@@ -48,12 +44,12 @@ protocol.registerSchemesAsPrivileged([
 const getMusicFolderPath = (folder?: string): string => {
   const userDataPath = app.getPath('userData')
   const musicPath = join(userDataPath, 'music')
-  
+
   // Cria o diretório principal se não existir
   if (!existsSync(musicPath)) {
     mkdirSync(musicPath, { recursive: true })
   }
-  
+
   if (folder) {
     const folderPath = join(musicPath, folder)
     if (!existsSync(folderPath)) {
@@ -61,7 +57,7 @@ const getMusicFolderPath = (folder?: string): string => {
     }
     return folderPath
   }
-  
+
   return musicPath
 }
 
@@ -78,15 +74,15 @@ const updateTrayStatus = async (): Promise<void> => {
   try {
     const audioState = audioService.getState()
     const currentSong = audioService.getCurrentSong()
-    
+
     let statusIcon = '🔴' // Parado (vermelho)
     let statusText = 'Parado'
     let progressBar = ''
-    
+
     if (audioState.isPlaying) {
       statusIcon = '🟢' // Tocando (verde)
       statusText = 'Tocando'
-      
+
       // Cria barra de progresso visual se há música tocando
       if (currentSong && audioState.duration > 0) {
         const progress = (audioState.position / audioState.duration) * 100
@@ -102,11 +98,11 @@ const updateTrayStatus = async (): Promise<void> => {
     // Atualiza tooltip do tray
     const songInfo = currentSong ? `\n🎵 ${currentSong.title}` : ''
     const executionType = audioState.executionType === 'scheduled' ? ' (Agendado)' : audioState.executionType === 'manual' ? ' (Manual)' : ''
-    const timeInfo = audioState.isPlaying || audioState.isPaused ? 
+    const timeInfo = audioState.isPlaying || audioState.isPaused ?
       `\n⏱️ ${Math.floor(audioState.position / 60)}:${(audioState.position % 60).toFixed(0).padStart(2, '0')} / ${Math.floor(audioState.duration / 60)}:${(audioState.duration % 60).toFixed(0).padStart(2, '0')}` : ''
-    
+
     const tooltip = `${statusIcon} MMOSinal - Sistema de Sinal Escolar\n📊 Status: ${statusText}${executionType}${songInfo}${timeInfo}${progressBar}`
-    
+
     tray.setToolTip(tooltip)
   } catch (error) {
     // Em caso de erro, usa tooltip padrão
@@ -120,10 +116,10 @@ const createTray = (): void => {
   // Cria o ícone do tray (usa o mesmo ícone da aplicação)
   const iconPath = join(__dirname, '../../assets/icon.png')
   const trayIcon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 })
-  
+
   tray = new Tray(trayIcon)
   updateTrayStatus() // Initialize with current status
-  
+
   // Menu contextual do tray
   const contextMenu = Menu.buildFromTemplate([
     {
@@ -209,9 +205,9 @@ const createTray = (): void => {
       }
     }
   ])
-  
+
   tray.setContextMenu(contextMenu)
-  
+
   // Duplo clique para abrir a janela
   tray.on('double-click', () => {
     if (mainWindow) {
@@ -221,10 +217,10 @@ const createTray = (): void => {
       createWindow()
     }
   })
-  
+
   // Inicia atualização periódica do tray (a cada 2 segundos)
   trayUpdateInterval = setInterval(updateTrayStatus, 2000)
-  
+
   ErrorLogger.success('System tray created successfully', null, 'main.createTray')
   loggingService.info('System tray created successfully', 'SYSTEM_TRAY')
 }
@@ -252,23 +248,15 @@ const createMenu = (): void => {
           }
         },
         {
-          label: 'Suporte',
-          click: () => {
-            if (mainWindow && mainWindow.webContents) {
-              mainWindow.webContents.send('navigate-to-tab', 'support')
-            }
-          }
-        },
-        {
           label: 'Verificar Atualização',
           click: async () => {
             if (updateService) {
               try {
                 // Send checking event first
                 mainWindow!.webContents.send('update-checking')
-                
+
                 const result = await updateService.checkForUpdates()
-                
+
                 if (result.success && result.updateAvailable) {
                   // Send update available event with details
                   mainWindow!.webContents.send('manual-update-available', {
@@ -409,16 +397,16 @@ const createWindow = (): void => {
   mainWindow.on('closed', () => {
     mainWindow = null
   })
-  
+
   // Intercepta o evento de fechar para minimizar para tray ao invés de sair
   mainWindow.on('close', (event) => {
     try {
       const minimizeToTray = database.getSetting('minimize_to_tray') !== '0' // Default: true
-      
+
       if (!isQuitting && !isQuittingFromMenu && minimizeToTray) {
         event.preventDefault()
         mainWindow?.hide()
-        
+
         // Mostra notificação apenas na primeira vez
         if (tray && !database.getSetting('tray_notification_shown')) {
           tray.displayBalloon({
@@ -435,43 +423,6 @@ const createWindow = (): void => {
   })
 }
 
-// License synchronization polling
-let licenseSyncInterval: NodeJS.Timeout | null = null
-
-const startLicenseSyncPolling = () => {
-  // Clear existing interval
-  if (licenseSyncInterval) {
-    clearInterval(licenseSyncInterval)
-  }
-
-  // Start polling every 5 minutes
-  licenseSyncInterval = setInterval(async () => {
-    try {
-      const syncResult = await licenseService.syncWithRemote()
-      
-      if (syncResult.updated) {
-        console.log('📋 License updated from SaaS')
-        
-        // Notify renderer process about license update
-        if (mainWindow) {
-          mainWindow.webContents.send('license-updated', licenseService.getStatus())
-        }
-      }
-    } catch (error) {
-      console.error('License sync error:', error)
-    }
-  }, 5 * 60 * 1000) // 5 minutes
-
-  console.log('🔄 License synchronization polling started (5 minute interval)')
-}
-
-const stopLicenseSyncPolling = () => {
-  if (licenseSyncInterval) {
-    clearInterval(licenseSyncInterval)
-    licenseSyncInterval = null
-    console.log('🛑 License synchronization polling stopped')
-  }
-}
 
 // Verificação de instância única
 const gotTheLock = app.requestSingleInstanceLock()
@@ -490,190 +441,180 @@ if (!gotTheLock) {
   })
 
   app.whenReady().then(async () => {
-  // Register custom protocol for serving audio files
-  protocol.registerStreamProtocol('mmosinal-audio', (request, callback) => {
-    try {
-      const url = request.url.replace('mmosinal-audio://', '')
-      const decodedPath = decodeURIComponent(url)
-      console.log('🎵 Serving audio file:', decodedPath)
-      
-      // Verify file exists before serving
-      if (existsSync(decodedPath)) {
-        const stream = createReadStream(decodedPath)
-        const stat = statSync(decodedPath)
-        
-        // Determine content type based on file extension
-        const ext = decodedPath.toLowerCase().split('.').pop()
-        const contentTypeMap: Record<string, string> = {
-          'mp3': 'audio/mpeg',
-          'wav': 'audio/wav',
-          'm4a': 'audio/mp4',
-          'ogg': 'audio/ogg',
-          'flac': 'audio/flac'
-        }
-        const contentType = contentTypeMap[ext || ''] || 'audio/mpeg'
-        
-        callback({
-          statusCode: 200,
-          headers: {
-            'Content-Type': contentType,
-            'Content-Length': stat.size.toString(),
-            'Accept-Ranges': 'bytes',
-            'Cache-Control': 'no-cache'
-          },
-          data: stream
-        })
-      } else {
-        console.error('❌ Audio file not found:', decodedPath)
-        callback({
-          statusCode: 404,
-          headers: {},
-          data: Buffer.from('File not found')
-        })
-      }
-    } catch (error) {
-      console.error('Error serving audio file:', error)
-      callback({
-        statusCode: 500,
-        headers: {},
-        data: Buffer.from('Internal server error')
-      })
-    }
-  })
+    // Register custom protocol for serving audio files
+    protocol.registerStreamProtocol('mmosinal-audio', (request, callback) => {
+      try {
+        const url = request.url.replace('mmosinal-audio://', '')
+        const decodedPath = decodeURIComponent(url)
+        console.log('🎵 Serving audio file:', decodedPath)
 
-  // Register custom protocol for license activation
-  protocol.registerStringProtocol('mmosinal', (request, callback) => {
-    try {
-      const url = new URL(request.url)
-      console.log('🔑 Received license activation URL:', request.url)
-      
-      if (url.pathname === '/activate-license') {
-        const activationToken = url.searchParams.get('token')
-        if (activationToken) {
-          // Send activation token to renderer process
-          if (mainWindow) {
-            mainWindow.webContents.send('license-activation-requested', { activationToken })
-            
-            // Bring window to focus
-            if (mainWindow.isMinimized()) mainWindow.restore()
-            mainWindow.show()
-            mainWindow.focus()
+        // Verify file exists before serving
+        if (existsSync(decodedPath)) {
+          const stream = createReadStream(decodedPath)
+          const stat = statSync(decodedPath)
+
+          // Determine content type based on file extension
+          const ext = decodedPath.toLowerCase().split('.').pop()
+          const contentTypeMap: Record<string, string> = {
+            'mp3': 'audio/mpeg',
+            'wav': 'audio/wav',
+            'm4a': 'audio/mp4',
+            'ogg': 'audio/ogg',
+            'flac': 'audio/flac'
           }
-          
-          callback('License activation received')
+          const contentType = contentTypeMap[ext || ''] || 'audio/mpeg'
+
+          callback({
+            statusCode: 200,
+            headers: {
+              'Content-Type': contentType,
+              'Content-Length': stat.size.toString(),
+              'Accept-Ranges': 'bytes',
+              'Cache-Control': 'no-cache'
+            },
+            data: stream
+          })
         } else {
-          callback('Missing activation token')
+          console.error('❌ Audio file not found:', decodedPath)
+          callback({
+            statusCode: 404,
+            headers: {},
+            data: Buffer.from('File not found')
+          })
         }
-      } else {
-        callback('Unknown action')
+      } catch (error) {
+        console.error('Error serving audio file:', error)
+        callback({
+          statusCode: 500,
+          headers: {},
+          data: Buffer.from('Internal server error')
+        })
       }
+    })
+
+    // Register custom protocol for license activation
+    protocol.registerStringProtocol('mmosinal', (request, callback) => {
+      try {
+        const url = new URL(request.url)
+        console.log('🔑 Received license activation URL:', request.url)
+
+        if (url.pathname === '/activate-license') {
+          const activationToken = url.searchParams.get('token')
+          if (activationToken) {
+            // Send activation token to renderer process
+            if (mainWindow) {
+              mainWindow.webContents.send('license-activation-requested', { activationToken })
+
+              // Bring window to focus
+              if (mainWindow.isMinimized()) mainWindow.restore()
+              mainWindow.show()
+              mainWindow.focus()
+            }
+
+            callback('License activation received')
+          } else {
+            callback('Missing activation token')
+          }
+        } else {
+          callback('Unknown action')
+        }
+      } catch (error) {
+        console.error('Error handling license protocol:', error)
+        callback('Error processing request')
+      }
+    })
+
+    // Initialize logging service first
+    try {
+      await loggingService.initialize()
+      console.log('Logging service initialized successfully')
     } catch (error) {
-      console.error('Error handling license protocol:', error)
-      callback('Error processing request')
+      console.error('Failed to initialize logging service:', error)
     }
-  })
 
-  // Initialize logging service first
-  try {
-    await loggingService.initialize()
-    console.log('Logging service initialized successfully')
-  } catch (error) {
-    console.error('Failed to initialize logging service:', error)
-  }
+    // Initialize database
+    try {
+      // --- MUDANÇA IMPORTANTE ---
+      // A inicialização da base de dados é a PRIMEIRA COISA a acontecer.
+      await database.initialize()
+      console.log('Database initialized successfully')
+    } catch (error) {
+      console.error('Failed to initialize database:', error)
+    }
 
-  // Initialize database
-  try {
-    // --- MUDANÇA IMPORTANTE ---
-    // A inicialização da base de dados é a PRIMEIRA COISA a acontecer.
-    await database.initialize()
-    console.log('Database initialized successfully')
-  } catch (error) {
-    console.error('Failed to initialize database:', error)
-  }
+    // --- MUDANÇA IMPORTANTE (Passo 2) ---
+    // Agora que a base de dados está pronta, podemos inicializar os serviços.
 
-  // --- MUDANÇA IMPORTANTE (Passo 2) ---
-  // Agora que a base de dados está pronta, podemos inicializar os serviços.
+    // Create music folders
+    createMusicFolders()
+    console.log('Music folders created successfully')
 
-  // Create music folders
-  createMusicFolders()
-  console.log('Music folders created successfully')
+    // Initialize audio service
+    try {
+      await audioService.initialize()
+      console.log('Audio service initialized successfully')
+    } catch (error) {
+      console.error('Failed to initialize audio service:', error)
+    }
 
-  // Initialize audio service
-  try {
-    await audioService.initialize()
-    console.log('Audio service initialized successfully')
-  } catch (error) {
-    console.error('Failed to initialize audio service:', error)
-  }
-
-  // Initialize scheduler
-  try {
-    await schedulerService.initialize()
-    console.log('Scheduler initialized successfully')
-  } catch (error) {
-    console.error('Failed to initialize scheduler:', error)
-  }
-
-  // Initialize license service
-  try {
-    await licenseService.initialize()
-    console.log('License service initialized successfully')
-    
-    // Start license synchronization polling
-    startLicenseSyncPolling()
-  } catch (error) {
-    console.error('Failed to initialize license service:', error)
-  }
-
-  createWindow()
-  
-  // Create custom menu
-  createMenu()
-  
-  // Create system tray
-  createTray()
-
-  // Initialize update service after window is created
-  if (mainWindow) {
-    updateService = new UpdateService(mainWindow)
-    // Set main window reference for audio service
-    audioService.setMainWindow(mainWindow)
-    // Start auto-checking for updates (optional)
-    updateService.autoCheckForUpdates()
-  }
+    // Initialize scheduler
+    try {
+      await schedulerService.initialize()
+      console.log('Scheduler initialized successfully')
+    } catch (error) {
+      console.error('Failed to initialize scheduler:', error)
+    }
 
 
-  // Initialize backup service
-  try {
-    backupService.setMainWindow(mainWindow)
-    backupService.startAutoBackup()
-    console.log('Backup service initialized successfully')
-  } catch (error) {
-    console.error('Failed to initialize backup service:', error)
-  }
+    createWindow()
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow()
-      if (mainWindow) {
-        updateService = new UpdateService(mainWindow)
+    // Create custom menu
+    createMenu()
+
+    // Create system tray
+    createTray()
+
+    // Initialize update service after window is created
+    if (mainWindow) {
+      updateService = new UpdateService(mainWindow)
+      // Set main window reference for audio service
+      audioService.setMainWindow(mainWindow)
+      // Start auto-checking for updates (optional)
+      updateService.autoCheckForUpdates()
+    }
+
+
+    // Initialize backup service
+    try {
+      backupService.setMainWindow(mainWindow)
+      backupService.startAutoBackup()
+      console.log('Backup service initialized successfully')
+    } catch (error) {
+      console.error('Failed to initialize backup service:', error)
+    }
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow()
+        if (mainWindow) {
+          updateService = new UpdateService(mainWindow)
+        }
       }
-    }
-  })
-  
-  // Previne que o app saia quando todas as janelas são fechadas (mantendo o tray)
-  app.on('window-all-closed', () => {
-    // No macOS, apps geralmente ficam ativos mesmo quando todas as janelas são fechadas
-    // No Windows/Linux, mantemos rodando se tray estiver ativo
-    if (process.platform !== 'darwin' && !isQuitting && !isQuittingFromMenu) {
-      // Não faz nada - deixa o app rodando em background com o tray
-      console.log('All windows closed, but keeping app running in system tray')
-    } else if (process.platform === 'darwin') {
-      // No macOS, sai normalmente
-      isQuitting = true
-      app.quit()
-    }
-  })
+    })
+
+    // Previne que o app saia quando todas as janelas são fechadas (mantendo o tray)
+    app.on('window-all-closed', () => {
+      // No macOS, apps geralmente ficam ativos mesmo quando todas as janelas são fechadas
+      // No Windows/Linux, mantemos rodando se tray estiver ativo
+      if (process.platform !== 'darwin' && !isQuitting && !isQuittingFromMenu) {
+        // Não faz nada - deixa o app rodando em background com o tray
+        console.log('All windows closed, but keeping app running in system tray')
+      } else if (process.platform === 'darwin') {
+        // No macOS, sai normalmente
+        isQuitting = true
+        app.quit()
+      }
+    })
   })
 }
 
@@ -683,40 +624,37 @@ app.on('before-quit', async (event) => {
     event.preventDefault()
     return
   }
-  
+
   event.preventDefault()
   console.log('Running optimized cleanup before quit...')
-  
+
   // Timeout para garantir que o app não trave no fechamento
   const cleanupTimeout = setTimeout(() => {
     console.warn('Cleanup timeout reached, forcing exit')
     app.exit()
   }, 3000) // 3 segundos máximo para cleanup
-  
+
   try {
     // 1. Stop tray updates e license sync imediatamente
     if (trayUpdateInterval) {
       clearInterval(trayUpdateInterval)
       trayUpdateInterval = null
     }
-    stopLicenseSyncPolling()
     if (tray) {
       tray.destroy()
       tray = null
     }
-    
+
     // 2. Stop services rapidamente (sem aguardar operações longas)
     schedulerService.cleanup()
     audioService.cleanup()
     backupService.stopAutoBackup()
     timeService.cleanup()
-    
-    // 3. Cleanup license service
-    licenseService.cleanup()
-    
+
+
     // 4. Close database connection rapidamente
     database.close()
-    
+
     // 5. Create exit backup apenas se enabled e não for do menu (para não atrasar)
     if (!isQuittingFromMenu) {
       try {
@@ -728,7 +666,7 @@ app.on('before-quit', async (event) => {
         console.warn('Exit backup skipped due to timeout or error:', error)
       }
     }
-    
+
     console.log('Optimized cleanup finished, exiting application.')
   } catch (error) {
     console.error('Error during cleanup:', error)
@@ -749,11 +687,11 @@ ipcMain.handle('get-current-changelog', async () => {
     if (existsSync(changelogPath)) {
       const changelogContent = await fs.promises.readFile(changelogPath, 'utf-8')
       const currentVersion = app.getVersion()
-      
+
       // Extract content for current version
       const versionRegex = new RegExp(`## \\[${currentVersion}\\]([\\s\\S]*?)(?=## \\[|$)`, 'i')
       const match = changelogContent.match(versionRegex)
-      
+
       if (match && match[1]) {
         return {
           success: true,
@@ -844,13 +782,13 @@ ipcMain.handle('app-set-auto-launch', async (_, enable: boolean) => {
         name: 'MMOSinal',
         path: process.execPath,
       })
-      
+
       if (enable) {
         await mmosinalAutoLauncher.enable()
       } else {
         await mmosinalAutoLauncher.disable()
       }
-      
+
       return { success: true }
     } else {
       return { success: false, error: 'Auto launch only supported on Windows' }
@@ -869,7 +807,7 @@ ipcMain.handle('app-get-auto-launch', async () => {
         name: 'MMOSinal',
         path: process.execPath,
       })
-      
+
       const isEnabled = await mmosinalAutoLauncher.isEnabled()
       return { success: true, enabled: isEnabled }
     } else {
@@ -885,18 +823,18 @@ ipcMain.handle('app-get-auto-launch', async () => {
 ipcMain.handle('app-reset-program', async () => {
   try {
     console.log('Starting program reset...')
-    
+
     // Stop all services
     schedulerService.cleanup()
     audioService.cleanup()
-    
+
     // Clear all database tables
     database.resetAllData()
-    
+
     // Remove music files
     const musicPath = getMusicFolderPath()
     const folders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais', 'emergencia']
-    
+
     for (const folder of folders) {
       const folderPath = join(musicPath, folder)
       if (existsSync(folderPath)) {
@@ -914,14 +852,14 @@ ipcMain.handle('app-reset-program', async () => {
         }
       }
     }
-    
+
     console.log('Program reset completed successfully')
     return { success: true }
   } catch (error) {
     console.error('Error resetting program:', error)
-    return { 
-      success: false, 
-      error: error instanceof Error ? error.message : 'Unknown error' 
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error'
     }
   }
 })
@@ -941,14 +879,14 @@ ipcMain.handle('db-get-setting', (_, key: string) => {
 ipcMain.handle('db-set-setting', async (_, key: string, value: string) => {
   const oldValue = database.getSetting(key)
   database.setSetting(key, value)
-  
+
   // Log the setting change
-  await loggingService.logDatabaseOperation('update_setting', 'settings', true, { 
-    key, 
-    oldValue, 
-    newValue: value 
+  await loggingService.logDatabaseOperation('update_setting', 'settings', true, {
+    key,
+    oldValue,
+    newValue: value
   })
-  
+
   return true
 })
 
@@ -1017,31 +955,31 @@ ipcMain.handle('db-get-active-schedules', () => {
 
 ipcMain.handle('db-create-schedule', async (_, schedule: any) => {
   const newSchedule = database.createSchedule(schedule)
-  
+
   // Adiciona ao scheduler se ativo
   if (newSchedule.is_active) {
     await schedulerService.addSchedule(newSchedule)
   }
-  
+
   return newSchedule
 })
 
 ipcMain.handle('db-update-schedule', async (_, id: string, updates: any) => {
   database.updateSchedule(id, updates)
-  
+
   // Atualiza no scheduler
   const updatedSchedule = database.getAllSchedules().find(s => s.id === id)
   if (updatedSchedule) {
     await schedulerService.updateSchedule(updatedSchedule)
   }
-  
+
   return true
 })
 
 ipcMain.handle('db-delete-schedule', (_, id: string) => {
   // Remove do scheduler primeiro
   schedulerService.removeSchedule(id)
-  
+
   // Remove do banco de dados
   database.deleteSchedule(id)
   return true
@@ -1079,19 +1017,19 @@ ipcMain.handle('db-get-shortcut-by-key', (_, keyCombination: string) => {
 
 ipcMain.handle('db-create-shortcut', async (_, shortcut: any) => {
   const result = database.createShortcut(shortcut)
-  await loggingService.logDatabaseOperation('create', 'shortcuts', true, { 
-    shortcutId: result.id, 
-    name: shortcut.name, 
-    keyCombination: shortcut.key_combination 
+  await loggingService.logDatabaseOperation('create', 'shortcuts', true, {
+    shortcutId: result.id,
+    name: shortcut.name,
+    keyCombination: shortcut.key_combination
   })
   return result
 })
 
 ipcMain.handle('db-update-shortcut', async (_, id: string, updates: any) => {
   const result = database.updateShortcut(id, updates)
-  await loggingService.logDatabaseOperation('update', 'shortcuts', true, { 
-    shortcutId: id, 
-    updates: Object.keys(updates) 
+  await loggingService.logDatabaseOperation('update', 'shortcuts', true, {
+    shortcutId: id,
+    updates: Object.keys(updates)
   })
   return result
 })
@@ -1104,8 +1042,8 @@ ipcMain.handle('db-delete-shortcut', async (_, id: string) => {
 
 ipcMain.handle('db-reorder-shortcuts', async (_, shortcutOrders: { id: string, display_order: number }[]) => {
   const result = database.reorderShortcuts(shortcutOrders)
-  await loggingService.logDatabaseOperation('reorder', 'shortcuts', true, { 
-    shortcutsCount: shortcutOrders.length 
+  await loggingService.logDatabaseOperation('reorder', 'shortcuts', true, {
+    shortcutsCount: shortcutOrders.length
   })
   return result
 })
@@ -1142,7 +1080,7 @@ ipcMain.handle('fs-list-files-in-folder', async (_, folder: string) => {
         modified: stat.mtime
       }
     })
-    
+
     await loggingService.logFileOperation('list', folderPath, true, { filesCount: audioFiles.length, folder })
     return audioFiles
   } catch (error) {
@@ -1156,22 +1094,22 @@ const isValidAudioFile = (filePath: string, fileName: string): { valid: boolean;
   try {
     const allowedExtensions = ['.mp3', '.wav', '.m4a', '.ogg', '.flac']
     const ext = fileName.toLowerCase().substring(fileName.lastIndexOf('.'))
-    
+
     // Verificar extensão
     if (!allowedExtensions.includes(ext)) {
       return { valid: false, error: `Extensão não permitida: ${ext}` }
     }
-    
+
     // Verificar tamanho do arquivo (muito pequeno pode ser suspeito)
     const stats = statSync(filePath)
     if (stats.size < 1024) { // Menos de 1KB é suspeito para áudio
       return { valid: false, error: `Arquivo muito pequeno (${stats.size} bytes) - pode não ser um arquivo de áudio válido` }
     }
-    
+
     if (stats.size > 500 * 1024 * 1024) { // Maior que 500MB é suspeito
       return { valid: false, error: `Arquivo muito grande (${Math.round(stats.size / (1024 * 1024))}MB) - limite máximo: 500MB` }
     }
-    
+
     // Verificar magic numbers do arquivo
     const buffer = Buffer.alloc(16)
     const fd = require('fs').openSync(filePath, 'r')
@@ -1180,7 +1118,7 @@ const isValidAudioFile = (filePath: string, fileName: string): { valid: boolean;
     } finally {
       require('fs').closeSync(fd)
     }
-    
+
     const magicNumbers: Record<string, number[][]> = {
       '.mp3': [[0x49, 0x44, 0x33], [0xFF, 0xFB], [0xFF, 0xF3], [0xFF, 0xF2]], // ID3, MP3 frames
       '.wav': [[0x52, 0x49, 0x46, 0x46]], // RIFF
@@ -1188,19 +1126,19 @@ const isValidAudioFile = (filePath: string, fileName: string): { valid: boolean;
       '.ogg': [[0x4F, 0x67, 0x67, 0x53]], // OggS
       '.flac': [[0x66, 0x4C, 0x61, 0x43]] // fLaC
     }
-    
+
     const expectedMagic = magicNumbers[ext]
     if (expectedMagic) {
       const isValidMagic = expectedMagic.some(magic => {
         if (buffer.length < magic.length) return false
         return magic.every((byte, index) => buffer[index] === byte)
       })
-      
+
       if (!isValidMagic) {
         return { valid: false, error: `Arquivo não parece ser um ${ext.toUpperCase()} válido (magic number incorreto)` }
       }
     }
-    
+
     return { valid: true }
   } catch (error) {
     return { valid: false, error: `Erro ao validar arquivo: ${error instanceof Error ? error.message : 'erro desconhecido'}` }
@@ -1217,7 +1155,7 @@ const sanitizeFileName = (fileName: string): string => {
     .replace(/\s+/g, '_') // Substitui espaços por underscore
     .toLowerCase() // Converte para minúsculas
     .substring(0, 50) // Limita a 50 caracteres
-  
+
   return `${sanitized}.${extension}`
 }
 
@@ -1250,22 +1188,22 @@ ipcMain.handle('fs-upload-music-files', async (_, folder: string) => {
   for (const filePath of result.filePaths) {
     try {
       const originalFileName = filePath.split(/[\\/]/).pop()!
-      
+
       // VALIDAÇÃO DE SEGURANÇA: Verificar se é um arquivo de áudio válido
       const validation = isValidAudioFile(filePath, originalFileName)
       if (!validation.valid) {
         console.warn(`Arquivo rejeitado: ${originalFileName} - ${validation.error}`)
         continue // Pula este arquivo
       }
-      
+
       const sanitizedFileName = sanitizeFileName(originalFileName)
       const destinationPath = join(folderPath, sanitizedFileName)
-      
+
       // Verifica se já existe um arquivo com o mesmo nome
       let finalFileName = sanitizedFileName
       let counter = 1
       let finalDestinationPath = destinationPath
-      
+
       while (existsSync(finalDestinationPath)) {
         const nameWithoutExt = sanitizedFileName.replace(/\.[^/.]+$/, "")
         const extension = sanitizedFileName.split('.').pop()
@@ -1273,14 +1211,14 @@ ipcMain.handle('fs-upload-music-files', async (_, folder: string) => {
         finalDestinationPath = join(folderPath, finalFileName)
         counter++
       }
-      
+
       // Copia o arquivo para a pasta de destino
       copyFileSync(filePath, finalDestinationPath)
-      
+
       // Obtém metadados do arquivo
       const stats = statSync(finalDestinationPath)
       const duration = await getAudioDuration(finalDestinationPath)
-      
+
       uploadedFiles.push({
         originalPath: filePath,
         destinationPath: finalDestinationPath,
@@ -1290,7 +1228,7 @@ ipcMain.handle('fs-upload-music-files', async (_, folder: string) => {
         duration,
         processed: true
       })
-      
+
       console.log(`Uploaded and processed: ${originalFileName} -> ${finalFileName}`)
     } catch (error) {
       console.error(`Error processing file ${filePath}:`, error)
@@ -1304,7 +1242,7 @@ ipcMain.handle('fs-delete-music-file', (_, folder: string, fileName: string) => 
   try {
     const folderPath = getMusicFolderPath(folder)
     const filePath = join(folderPath, fileName)
-    
+
     if (existsSync(filePath)) {
       unlinkSync(filePath)
       return { success: true }
@@ -1321,15 +1259,15 @@ ipcMain.handle('fs-get-all-music-folders', () => {
   try {
     const musicPath = getMusicFolderPath()
     const folders: Record<string, string> = {}
-    
+
     // Add default folders first
     const defaultFolders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais', 'emergencia']
     const defaultLabels = ['Sinal Principal', 'Oração', 'Hinos', 'Entrada', 'Especiais', 'Emergência']
-    
+
     defaultFolders.forEach((folder, index) => {
       folders[folder] = defaultLabels[index]
     })
-    
+
     // Add custom folders
     if (existsSync(musicPath)) {
       const items = readdirSync(musicPath)
@@ -1343,7 +1281,7 @@ ipcMain.handle('fs-get-all-music-folders', () => {
         }
       })
     }
-    
+
     return folders
   } catch (error) {
     console.error('Error getting music folders:', error)
@@ -1355,28 +1293,28 @@ ipcMain.handle('fs-create-music-folder', (_, folderName: string, displayName?: s
   try {
     // Sanitize folder name (remove .toLowerCase() to maintain case sensitivity)
     const sanitizedName = folderName.replace(/[^a-zA-Z0-9_-]/g, '_')
-    
+
     if (!sanitizedName) {
       return { success: false, error: 'Nome de pasta inválido' }
     }
-    
+
     // Get folder path without creating it automatically
     const musicPath = getMusicFolderPath() // Get base music path only
     const folderPath = join(musicPath, sanitizedName)
-    
+
     // Check if folder exists BEFORE creating it
     if (existsSync(folderPath)) {
       return { success: false, error: 'Pasta já existe' }
     }
-    
+
     // Create folder only after validation
     mkdirSync(folderPath, { recursive: true })
-    
+
     // Store display name in database settings if provided
     if (displayName && displayName.trim()) {
       database.setSetting(`folder_display_${sanitizedName}`, displayName.trim())
     }
-    
+
     return { success: true, folderName: sanitizedName, displayName: displayName || sanitizedName }
   } catch (error) {
     console.error('Error creating folder:', error)
@@ -1391,23 +1329,23 @@ ipcMain.handle('fs-delete-music-folder', (_, folderName: string) => {
     if (defaultFolders.includes(folderName)) {
       return { success: false, error: 'Não é possível excluir pastas padrão' }
     }
-    
+
     const folderPath = getMusicFolderPath(folderName)
-    
+
     if (!existsSync(folderPath)) {
       return { success: false, error: 'Pasta não encontrada' }
     }
-    
+
     // Check if folder has songs
     const songs = database.getSongsByFolder(folderName)
     if (songs.length > 0) {
       return { success: false, error: 'Não é possível excluir pasta que contém músicas' }
     }
-    
+
     // Remove folder and its display name setting
     fs.rmSync(folderPath, { recursive: true, force: true })
     database.deleteFolderDisplaySetting(folderName)
-    
+
     return { success: true }
   } catch (error) {
     console.error('Error deleting folder:', error)
@@ -1422,39 +1360,39 @@ ipcMain.handle('fs-rename-music-folder', (_, oldName: string, newName: string, d
     if (defaultFolders.includes(oldName)) {
       return { success: false, error: 'Não é possível renomear pastas padrão' }
     }
-    
+
     // Sanitize new name
     const sanitizedNewName = newName.replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase()
-    
+
     if (!sanitizedNewName) {
       return { success: false, error: 'Nome de pasta inválido' }
     }
-    
+
     const oldPath = getMusicFolderPath(oldName)
     const newPath = getMusicFolderPath(sanitizedNewName)
-    
+
     if (!existsSync(oldPath)) {
       return { success: false, error: 'Pasta original não encontrada' }
     }
-    
+
     if (existsSync(newPath) && oldPath !== newPath) {
       return { success: false, error: 'Já existe uma pasta com esse nome' }
     }
-    
+
     // Only rename if paths are different
     if (oldPath !== newPath) {
       fs.renameSync(oldPath, newPath)
-      
+
       // Update database - change folder name in songs table
       database.updateSongsFolderName(oldName, sanitizedNewName)
     }
-    
+
     // Update display name setting
     database.deleteFolderDisplaySetting(oldName)
     if (displayName && displayName !== sanitizedNewName) {
       database.setSetting(`folder_display_${sanitizedNewName}`, displayName)
     }
-    
+
     return { success: true, oldName, newName: sanitizedNewName, displayName: displayName || sanitizedNewName }
   } catch (error) {
     console.error('Error renaming folder:', error)
@@ -1557,35 +1495,6 @@ ipcMain.handle('backup-create', async () => {
   const result = await backupService.createBackup()
   if (result.success) {
     await loggingService.info('Manual backup created successfully', 'BACKUP_SERVICE', { filePath: result.filePath })
-    
-    // Try to upload to cloud if available
-    try {
-      if (await cloudBackupService.isServiceAvailable()) {
-        await loggingService.info('Uploading manual backup to cloud', 'CLOUD_BACKUP')
-        
-        // Progress callback for cloud upload
-        const progressCallback = (progress: number) => {
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('cloud-backup-upload-progress', {
-              progress,
-              fileName: 'Manual Backup'
-            })
-          }
-        }
-
-        const cloudResult = await cloudBackupService.uploadBackup(result.filePath!, 'Manual Backup', progressCallback)
-        if (cloudResult.success) {
-          await loggingService.info('Manual backup uploaded to cloud successfully', 'CLOUD_BACKUP', { 
-            backupId: cloudResult.backupId,
-            fileName: cloudResult.fileName 
-          })
-        } else {
-          await loggingService.error('Failed to upload manual backup to cloud', 'CLOUD_BACKUP', { error: cloudResult.error })
-        }
-      }
-    } catch (cloudError) {
-      await loggingService.error('Error attempting cloud backup upload', 'CLOUD_BACKUP', { error: cloudError })
-    }
   } else {
     await loggingService.error('Manual backup failed', 'BACKUP_SERVICE', { error: result.error })
   }
@@ -1597,36 +1506,6 @@ ipcMain.handle('backup-create-auto', async () => {
   const result = await backupService.createAutoBackup()
   if (result.success) {
     await loggingService.info('Auto backup created successfully', 'BACKUP_SERVICE', { filePath: result.filePath })
-    
-    // Try to upload to cloud if available
-    try {
-      if (await cloudBackupService.isServiceAvailable()) {
-        await loggingService.info('Uploading auto backup to cloud', 'CLOUD_BACKUP')
-        
-        // Progress callback for cloud upload (auto backups run in background, less verbose)
-        const progressCallback = (progress: number) => {
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('cloud-backup-upload-progress', {
-              progress,
-              fileName: 'Auto Backup',
-              isBackground: true
-            })
-          }
-        }
-
-        const cloudResult = await cloudBackupService.uploadBackup(result.filePath!, 'Auto Backup', progressCallback)
-        if (cloudResult.success) {
-          await loggingService.info('Auto backup uploaded to cloud successfully', 'CLOUD_BACKUP', { 
-            backupId: cloudResult.backupId,
-            fileName: cloudResult.fileName 
-          })
-        } else {
-          await loggingService.error('Failed to upload auto backup to cloud', 'CLOUD_BACKUP', { error: cloudResult.error })
-        }
-      }
-    } catch (cloudError) {
-      await loggingService.error('Error attempting cloud backup upload', 'CLOUD_BACKUP', { error: cloudError })
-    }
   } else {
     await loggingService.error('Auto backup failed', 'BACKUP_SERVICE', { error: result.error })
   }
@@ -1778,381 +1657,15 @@ ipcMain.handle('logging-update-config', (_, config: any) => {
   return { success: true }
 })
 
-// Cloud Backup operations (via SaaS)
-ipcMain.handle('cloud-backup-test-connection', async () => {
-  try {
-    const success = await cloudBackupService.testConnection()
-    return { success }
-  } catch (error) {
-    return { 
-      success: false, 
-      error: error instanceof Error ? error.message : 'Unknown error' 
-    }
-  }
-})
-
-ipcMain.handle('cloud-backup-upload', async (event, filePath: string, customName?: string) => {
-  try {
-    // Progress callback to send updates to renderer
-    const progressCallback = (progress: number) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('cloud-backup-upload-progress', {
-          progress,
-          fileName: customName || require('path').basename(filePath)
-        })
-      }
-    }
-
-    return await cloudBackupService.uploadBackup(filePath, customName, progressCallback)
-  } catch (error) {
-    return { 
-      success: false, 
-      error: error instanceof Error ? error.message : 'Unknown error',
-      uploadedAt: new Date().toISOString()
-    }
-  }
-})
-
-ipcMain.handle('cloud-backup-list', async () => {
-  try {
-    console.log('🔍 IPC: Listando backups da nuvem...')
-    const result = await cloudBackupService.listBackups()
-    console.log('📦 IPC: Resultado da listagem:', JSON.stringify(result, null, 2))
-    return { success: true, ...result }
-  } catch (error) {
-    console.error('❌ IPC: Erro ao listar backups:', error)
-    return { success: false, error: error instanceof Error ? error.message : 'Erro desconhecido', backups: [] }
-  }
-})
-
-ipcMain.handle('cloud-backup-download', async (_, backupId: string, destinationPath: string) => {
-  try {
-    console.log('🔍 IPC: Baixando backup da nuvem:', backupId, '→', destinationPath)
-    const success = await cloudBackupService.downloadBackup(backupId, destinationPath)
-    console.log('✅ IPC: Download concluído com sucesso:', success)
-    return { success }
-  } catch (error) {
-    console.error('❌ IPC: Erro no download do backup:', error)
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error'
-    return { 
-      success: false, 
-      error: errorMessage
-    }
-  }
-})
-
-ipcMain.handle('cloud-backup-download-direct', async (_, downloadUrl: string, destinationPath: string) => {
-  try {
-    console.log('🔍 IPC: Download direto do backup:', downloadUrl, '→', destinationPath)
-    const success = await cloudBackupService.downloadBackupDirect(downloadUrl, destinationPath)
-    console.log('✅ IPC: Download direto concluído com sucesso:', success)
-    return { success }
-  } catch (error) {
-    console.error('❌ IPC: Erro no download direto:', error)
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error'
-    return { 
-      success: false, 
-      error: errorMessage
-    }
-  }
-})
-
-ipcMain.handle('cloud-backup-download-temp', async (_, backupId: string) => {
-  try {
-    console.log('🔍 IPC: Download temporário para restauração:', backupId)
-    const result = await cloudBackupService.downloadBackupToTemp(backupId)
-    console.log('✅ IPC: Download temporário resultado:', result)
-    return result
-  } catch (error) {
-    console.error('❌ IPC: Erro no download temporário:', error)
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error'
-    return { 
-      success: false, 
-      error: errorMessage
-    }
-  }
-})
-
-ipcMain.handle('cloud-backup-delete', async (_, backupId: string) => {
-  try {
-    const success = await cloudBackupService.deleteBackup(backupId)
-    return { success }
-  } catch (error) {
-    return { 
-      success: false, 
-      error: error instanceof Error ? error.message : 'Unknown error' 
-    }
-  }
-})
-
-ipcMain.handle('cloud-backup-storage-info', async () => {
-  try {
-    return await cloudBackupService.getStorageInfo()
-  } catch (error) {
-    return { used: 0, limit: 0, backupCount: 0 }
-  }
-})
-
-ipcMain.handle('cloud-backup-is-available', async () => {
-  return await cloudBackupService.isServiceAvailable()
-})
-
-ipcMain.handle('cloud-backup-test', async () => {
-  try {
-    // Check if service is available
-    const isAvailable = await cloudBackupService.isServiceAvailable()
-    if (!isAvailable) {
-      return {
-        success: false,
-        error: 'Cloud backup service not available - requires active license'
-      }
-    }
-
-    // Create a temporary backup for testing
-    await loggingService.info('Creating test backup for cloud upload', 'CLOUD_BACKUP')
-    const localResult = await backupService.createBackup()
-    
-    if (!localResult.success || !localResult.filePath) {
-      return {
-        success: false,
-        error: 'Failed to create local backup for testing'
-      }
-    }
-
-    // Upload to cloud with progress tracking
-    await loggingService.info('Uploading test backup to cloud', 'CLOUD_BACKUP')
-    
-    // Progress callback for test backup
-    const progressCallback = (progress: number) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('cloud-backup-upload-progress', {
-          progress,
-          fileName: 'Test Backup',
-          isTest: true
-        })
-      }
-    }
-
-    const cloudResult = await cloudBackupService.uploadBackup(localResult.filePath, 'Test Backup', progressCallback)
-    
-    if (cloudResult.success) {
-      await loggingService.info('Test backup uploaded to cloud successfully', 'CLOUD_BACKUP', { 
-        backupId: cloudResult.backupId,
-        fileName: cloudResult.fileName,
-        fileSize: cloudResult.fileSize
-      })
-    } else {
-      await loggingService.error('Test backup upload failed', 'CLOUD_BACKUP', { error: cloudResult.error })
-    }
-
-    return {
-      success: cloudResult.success,
-      error: cloudResult.error,
-      backupId: cloudResult.backupId,
-      fileName: cloudResult.fileName,
-      fileSize: cloudResult.fileSize,
-      uploadedAt: cloudResult.uploadedAt
-    }
-  } catch (error) {
-    await loggingService.error('Error during cloud backup test', 'CLOUD_BACKUP', { error })
-    return { 
-      success: false, 
-      error: error instanceof Error ? error.message : 'Unknown error' 
-    }
-  }
-})
-
-
-// License operations
-ipcMain.handle('license-get-status', () => {
-  return licenseService.getStatus()
-})
-
-ipcMain.handle('license-start-trial', async () => {
-  return await licenseService.startTrial()
-})
-
-ipcMain.handle('license-open-activation-flow', async () => {
-  try {
-    await licenseService.openActivationFlow()
-    return { success: true }
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Unknown error'
-    }
-  }
-})
-
-ipcMain.handle('license-activate', async (_, activationToken: string) => {
-  try {
-    const result = await licenseService.activateLicense(activationToken)
-    
-    // License activated successfully - cloud backup service will be automatically available
-    
-    return result
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Unknown error'
-    }
-  }
-})
-
-ipcMain.handle('license-validate', async () => {
-  try {
-    const isValid = await licenseService.validateLicense()
-    return { success: true, isValid }
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Unknown error'
-    }
-  }
-})
-
-ipcMain.handle('license-force-validation', async () => {
-  try {
-    const result = await licenseService.forceValidation()
-    return result
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Unknown error'
-    }
-  }
-})
-
-ipcMain.handle('license-deactivate', async () => {
-  try {
-    await licenseService.deactivateLicense()
-    
-    // License deactivated - cloud backup service will be automatically disabled
-    
-    return { success: true }
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Unknown error'
-    }
-  }
-})
-
-ipcMain.handle('license-get-device-id', () => {
-  return licenseService.getDeviceId()
-})
-
-
-// Additional SaaS integration handlers
-ipcMain.handle('license-get-info', () => {
-  return licenseService.getLicenseInfo()
-})
-
-ipcMain.handle('license-get-user-account', () => {
-  return licenseService.getUserAccount()
-})
-
-ipcMain.handle('license-open-saas-dashboard', async () => {
-  try {
-    await licenseService.openSaaSDashboard()
-    return { success: true }
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Unknown error'
-    }
-  }
-})
-
-ipcMain.handle('license-open-support-ticket', async (_, subject?: string, category?: string) => {
-  try {
-    await licenseService.openSupportTicket(subject, category)
-    return { success: true }
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Unknown error'
-    }
-  }
-})
-
-// License synchronization handlers
-ipcMain.handle('license-sync-with-remote', async () => {
-  try {
-    const result = await licenseService.syncWithRemote()
-    return result
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Unknown error'
-    }
-  }
-})
-
-ipcMain.handle('license-check-remote-status', async () => {
-  try {
-    const result = await licenseService.checkRemoteLicenseStatus()
-    return result
-  } catch (error) {
-    return {
-      hasUpdates: false,
-      error: error instanceof Error ? error.message : 'Unknown error'
-    }
-  }
-})
-
-// Handle license activation from protocol
-ipcMain.handle('license-activate-from-protocol', async (_, activationToken: string) => {
-  try {
-    const result = await licenseService.activateLicense(activationToken)
-    
-    if (result.success) {
-      // Force immediate sync after activation
-      await licenseService.syncWithRemote()
-    }
-    
-    return result
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Unknown error'
-    }
-  }
-})
-
-// Handle license activation with credentials (new integrated flow)
-ipcMain.handle('license-activate-with-credentials', async (_, credentials: {
-  email: string;
-  password: string;
-  licenseKey?: string;
-  deviceId?: string;
-}) => {
-  try {
-    const result = await licenseService.activateLicenseWithCredentials(credentials)
-    
-    if (result.success) {
-      // Force immediate sync after activation
-      await licenseService.syncWithRemote()
-    }
-    
-    return result
-  } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Unknown error'
-    }
-  }
-})
-
 // Handle fetch requests from renderer (for SaaS API calls)
 ipcMain.handle('fetch', async (_, url: string, options: any) => {
   try {
     const fetch = require('node-fetch')
     const response = await fetch(url, options)
-    
+
     let data = null
     const contentType = response.headers.get('content-type') || ''
-    
+
     if (contentType.includes('application/json')) {
       try {
         data = await response.json()
@@ -2164,7 +1677,7 @@ ipcMain.handle('fetch', async (_, url: string, options: any) => {
       // For non-JSON responses (HTML, text, etc.)
       data = await response.text()
     }
-    
+
     return {
       ok: response.ok,
       status: response.status,
@@ -2178,14 +1691,6 @@ ipcMain.handle('fetch', async (_, url: string, options: any) => {
   }
 })
 
-// Handle getting SaaS API URL
-ipcMain.handle('license-get-saas-api-url', async () => {
-  try {
-    return licenseService.getSaasApiUrl()
-  } catch (error) {
-    return ''
-  }
-})
 
 // Settings operations
 ipcMain.handle('settings-is-first-run', async () => {

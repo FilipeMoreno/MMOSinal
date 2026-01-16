@@ -19,7 +19,6 @@ import { Label } from './ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import { useToast } from '../hooks/useToast'
 import { useConfirmDialog } from '../hooks/useConfirmDialog'
-import { CloudBackupManager } from './CloudBackupManager'
 
 interface BackupFile {
   name: string
@@ -626,8 +625,6 @@ export function BackupManager() {
           )}
         </CardContent>
       </Card>
-      {/* Cloud Backup Section */}
-      <CloudBackupManager isLicensed={isLicensed} />
     </div>
   )
 }

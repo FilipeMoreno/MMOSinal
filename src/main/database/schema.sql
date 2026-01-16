@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS execution_log (
     schedule_id TEXT, -- pode ser NULL para sinais manuais
     executed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     song_played TEXT NOT NULL,
-    type TEXT NOT NULL CHECK(type IN ('scheduled', 'manual', 'hymn', 'license_activation', 'login')),
+    type TEXT NOT NULL CHECK(type IN ('scheduled', 'manual', 'hymn')),
     details TEXT, -- informações adicionais como email do usuário, erro, etc.
     FOREIGN KEY (schedule_id) REFERENCES schedules (id)
 );
@@ -60,51 +60,6 @@ CREATE TABLE IF NOT EXISTS shortcuts (
     FOREIGN KEY (song_id) REFERENCES songs (id) ON DELETE SET NULL
 );
 
--- License info table - informações de licenciamento local
-CREATE TABLE IF NOT EXISTS license_info (
-    id TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL,
-    device_id TEXT NOT NULL,
-    license_key TEXT NOT NULL,
-    status TEXT NOT NULL CHECK(status IN ('active', 'expired', 'trial', 'inactive')),
-    expires_at DATETIME NOT NULL,
-    activated_at DATETIME NOT NULL,
-    trial_started_at DATETIME,
-    trial_ends_at DATETIME,
-    features TEXT NOT NULL, -- JSON string array
-    last_validation DATETIME NOT NULL,
-    offline_valid_until DATETIME NOT NULL,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-
--- Cloud backups table - metadados de backups na nuvem
-CREATE TABLE IF NOT EXISTS cloud_backups (
-    id TEXT PRIMARY KEY,
-    cloud_key TEXT NOT NULL UNIQUE, -- chave no R2
-    file_name TEXT NOT NULL,
-    file_size INTEGER NOT NULL,
-    upload_date DATETIME NOT NULL,
-    backup_hash TEXT NOT NULL,
-    status TEXT NOT NULL CHECK(status IN ('uploaded', 'failed', 'deleted')) DEFAULT 'uploaded',
-    error_message TEXT,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-
--- Security log table - registro de eventos de segurança
-CREATE TABLE IF NOT EXISTS security_log (
-    id TEXT PRIMARY KEY,
-    event_type TEXT NOT NULL CHECK(event_type IN ('license_tampering', 'license_validation_failure', 'time_manipulation', 'trial_abuse')),
-    device_id TEXT NOT NULL,
-    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
-    details TEXT,
-    previous_status TEXT,
-    current_status TEXT,
-    ip_address TEXT,
-    user_agent TEXT,
-    severity TEXT NOT NULL CHECK(severity IN ('low', 'medium', 'high', 'critical')) DEFAULT 'medium'
-);
 
 -- Indexes para melhor performance
 CREATE INDEX IF NOT EXISTS idx_schedules_day_time ON schedules(day_of_week, time);
@@ -113,13 +68,6 @@ CREATE INDEX IF NOT EXISTS idx_execution_log_executed_at ON execution_log(execut
 CREATE INDEX IF NOT EXISTS idx_shortcuts_key_combination ON shortcuts(key_combination);
 CREATE INDEX IF NOT EXISTS idx_shortcuts_active ON shortcuts(is_active);
 CREATE INDEX IF NOT EXISTS idx_shortcuts_order ON shortcuts(display_order);
-CREATE INDEX IF NOT EXISTS idx_license_info_device_id ON license_info(device_id);
-CREATE INDEX IF NOT EXISTS idx_license_info_status ON license_info(status);
-CREATE INDEX IF NOT EXISTS idx_cloud_backups_upload_date ON cloud_backups(upload_date);
-CREATE INDEX IF NOT EXISTS idx_cloud_backups_status ON cloud_backups(status);
-CREATE INDEX IF NOT EXISTS idx_security_log_timestamp ON security_log(timestamp);
-CREATE INDEX IF NOT EXISTS idx_security_log_device_id ON security_log(device_id);
-CREATE INDEX IF NOT EXISTS idx_security_log_event_type ON security_log(event_type);
 
 -- Migração será feita programaticamente no database.ts
 
@@ -135,10 +83,7 @@ INSERT OR IGNORE INTO settings (key, value) VALUES
     ('backup_interval', '7'), -- dias (deprecated)
     ('auto_backup_enabled', '1'),
     ('auto_backup_interval', '24'), -- horas
-    ('cloud_backup_enabled', '1'), -- backup automático na nuvem
-    ('first_run_done', '0'),
-    ('license_status', 'inactive'),
-    ('trial_shown', '0');
+    ('first_run_done', '0');
 
 -- Atalhos padrão
 INSERT OR IGNORE INTO shortcuts (id, name, description, key_combination, folder, display_order, is_active) VALUES 

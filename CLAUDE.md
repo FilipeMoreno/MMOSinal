@@ -129,7 +129,7 @@ npm run pack
 
 ## Project Status
 
-**🎉 PRODUCTION READY v1.2.0** - Sistema completo com todas as funcionalidades essenciais implementadas e testadas. Inclui system tray, modo aleatório, configurações avançadas, e todas as funcionalidades de gestão de áudio e agendamentos. Pronto para deploy em ambientes escolares.
+**🎉 FREE VERSION v1.5.6** - Sistema completo e livre com todas as funcionalidades disponíveis sem limitações. Inclui system tray, modo aleatório, configurações avançadas, e todas as funcionalidades de gestão de áudio e agendamentos. Versão open-source pronta para deploy em ambientes escolares sem necessidade de licenciamento.
 
 ## Initial Memory
 
@@ -139,3 +139,6 @@ npm run pack
 ## Memories
 
 - Implemented final version with complete features and production-ready status
+- Removed all licensing and authentication systems to create a free, open-source version
+- Simplified UI components and removed SaaS integration features
+- Maintained all core functionality while removing license validation and cloud authentication

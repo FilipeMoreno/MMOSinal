@@ -1055,7 +1055,7 @@ export class DatabaseManager {
   addExecutionLog(log: {
     schedule_id?: string
     song_played: string
-    type: 'scheduled' | 'manual' | 'hymn' | 'license_activation' | 'login'
+    type: 'scheduled' | 'manual' | 'hymn'
     details?: string
   }): ExecutionLog {
     try {

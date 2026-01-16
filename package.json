@@ -1,6 +1,6 @@
 {
   "name": "MMOSinal",
-  "version": "1.5.6",
+  "version": "2.0.0",
   "description": "Sistema de Sinal Escolar - Aplicativo desktop para gerenciar sinais escolares",
   "main": "dist-main/main/main.js",
   "scripts": {
@@ -31,12 +31,12 @@
     "files": [
       "dist-main/",
       "dist-renderer/",
-      "package.json",
-      "!node_modules/"
+      "package.json"
     ],
     "asar": true,
-    "npmRebuild": false,
-    "nodeGypRebuild": false,
+    "asarUnpack": [
+      "node_modules/better-sqlite3/**/*"
+    ],
     "extraResources": [
       {
         "from": "assets",

@@ -3,8 +3,6 @@ import { join } from 'path'
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSync } from 'fs'
 import { database } from '../database/database'
 import { loggingService } from './loggingService'
-import { cloudBackupService } from './cloudBackupService'
-
 // Use require for JSZip to avoid TypeScript import issues
 const JSZip = require('jszip')
 
@@ -62,11 +60,11 @@ export class BackupService {
     try {
       const musicPath = this.getMusicPath()
       const folders: string[] = []
-      
+
       // Adiciona pastas padrão sempre (mesmo se não existirem fisicamente)
       const defaultFolders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais']
       folders.push(...defaultFolders)
-      
+
       // Adiciona pastas customizadas que existem fisicamente
       if (existsSync(musicPath)) {
         const items = readdirSync(musicPath)
@@ -78,7 +76,7 @@ export class BackupService {
           }
         }
       }
-      
+
       return Array.from(new Set(folders)) // Remove duplicatas
     } catch (error) {
       console.error('Error getting music folders:', error)
@@ -88,25 +86,25 @@ export class BackupService {
 
   private async verifyRestoreIntegrity(): Promise<{ valid: boolean; issues: string[] }> {
     const issues: string[] = []
-    
+
     try {
       // Verificar se o banco de dados está acessível
       const dbPath = this.getDatabasePath()
       if (!existsSync(dbPath)) {
         issues.push('Database file not found after restore')
       }
-      
+
       // Verificar se as pastas de música básicas existem
       const musicPath = this.getMusicPath()
       const requiredFolders = ['sinal', 'oracao', 'hinos', 'entrada', 'especiais']
-      
+
       for (const folder of requiredFolders) {
         const folderPath = join(musicPath, folder)
         if (!existsSync(folderPath)) {
           issues.push(`Required music folder missing: ${folder}`)
         }
       }
-      
+
       // Verificar se conseguimos acessar as configurações do banco
       try {
         const testSetting = database.getSetting('volume')
@@ -117,11 +115,11 @@ export class BackupService {
       } catch (error) {
         issues.push('Database access test failed')
       }
-      
+
     } catch (error) {
       issues.push(`Verification error: ${error instanceof Error ? error.message : 'Unknown error'}`)
     }
-    
+
     return {
       valid: issues.length === 0,
       issues
@@ -137,11 +135,11 @@ export class BackupService {
 
     try {
       const items = readdirSync(folderPath)
-      
+
       for (const item of items) {
         const itemPath = join(folderPath, item)
         const stat = statSync(itemPath)
-        
+
         if (stat.isFile()) {
           // Adiciona arquivo ao ZIP
           const fileContent = readFileSync(itemPath)
@@ -150,8 +148,8 @@ export class BackupService {
         } else if (stat.isDirectory()) {
           // Recursivamente adiciona subpastas
           const subFolderCount = await this.addFolderToZip(
-            zip, 
-            itemPath, 
+            zip,
+            itemPath,
             join(relativePath, item)
           )
           fileCount += subFolderCount
@@ -180,7 +178,7 @@ export class BackupService {
       // 2. Backup de todas as pastas de música (padrão + customizadas)
       const musicPath = this.getMusicPath()
       const allFolders = await this.getAllMusicFolders()
-      
+
       for (const folder of allFolders) {
         const folderPath = join(musicPath, folder)
         const fileCount = await this.addFolderToZip(zip, folderPath, `music/${folder}`)
@@ -211,7 +209,7 @@ export class BackupService {
       zip.file('metadata.json', JSON.stringify(metadata, null, 2))
 
       // 6. Gerar arquivo ZIP
-      const zipContent = await zip.generateAsync({ 
+      const zipContent = await zip.generateAsync({
         type: 'nodebuffer',
         compression: 'DEFLATE',
         compressionOptions: { level: 6 }
@@ -221,26 +219,22 @@ export class BackupService {
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-').substring(0, 19)
       const fileName = `backup-${timestamp}.mmosinal`
       const filePath = join(this.getBackupPath(), fileName)
-      
+
       writeFileSync(filePath, zipContent)
 
       console.log(`Backup created successfully: ${filePath}`)
       console.log(`Files included: ${totalFileCount}`)
       console.log(`Database size: ${metadata.database_size} bytes`)
 
-      // Verificar disponibilidade do cloud backup
-      const cloudAvailable = await cloudBackupService.isServiceAvailable()
-
-      return { 
-        success: true, 
+      return {
+        success: true,
         filePath,
-        r2Available: cloudAvailable
       }
     } catch (error) {
       console.error('Error creating backup:', error)
-      return { 
-        success: false, 
-        error: error instanceof Error ? error.message : 'Unknown error' 
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error'
       }
     }
   }
@@ -260,7 +254,7 @@ export class BackupService {
       // 2. Backup de todas as pastas de música (padrão + customizadas)
       const musicPath = this.getMusicPath()
       const allFolders = await this.getAllMusicFolders()
-      
+
       for (const folder of allFolders) {
         const folderPath = join(musicPath, folder)
         const fileCount = await this.addFolderToZip(zip, folderPath, `music/${folder}`)
@@ -290,7 +284,7 @@ export class BackupService {
       zip.file('metadata.json', JSON.stringify(metadata, null, 2))
 
       // 6. Gerar arquivo ZIP
-      const zipContent = await zip.generateAsync({ 
+      const zipContent = await zip.generateAsync({
         type: 'nodebuffer',
         compression: 'DEFLATE',
         compressionOptions: { level: 6 }
@@ -300,45 +294,21 @@ export class BackupService {
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-').substring(0, 19)
       const fileName = `auto-backup-${timestamp}.mmosinal`
       const filePath = join(this.getBackupPath(), fileName)
-      
+
       writeFileSync(filePath, zipContent)
 
       console.log(`Auto backup created: ${filePath}`)
       console.log(`Files included: ${totalFileCount}`)
 
-      // 8. Upload para R2 se licenciado
-      let r2UploadResult = null
-      try {
-        console.log('Attempting backup upload to cloud...')
-        r2UploadResult = await cloudBackupService.uploadBackup(filePath, fileName)
-        
-        if (r2UploadResult.success) {
-          console.log(`✅ Backup uploaded to cloud: ${r2UploadResult.backupId}`)
-          
-          // O SaaS já gerencia a persistência dos backups
-          console.log(`📁 Cloud backup saved with ID: ${r2UploadResult.backupId}`)
-        } else {
-          console.log(`⚠️ Cloud backup skipped: ${r2UploadResult.error}`)
-        }
-      } catch (error) {
-        console.warn('Cloud backup failed:', error)
-        r2UploadResult = {
-          success: false,
-          error: error instanceof Error ? error.message : 'Unknown error',
-          uploadedAt: new Date().toISOString()
-        }
-      }
-
-      return { 
-        success: true, 
+      return {
+        success: true,
         filePath,
-        r2Upload: r2UploadResult
       }
     } catch (error) {
       console.error('Error creating auto backup:', error)
-      return { 
-        success: false, 
-        error: error instanceof Error ? error.message : 'Unknown error' 
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error'
       }
     }
   }
@@ -360,23 +330,23 @@ export class BackupService {
       }
 
       const backupPath = result.filePaths[0]
-      
+
       // 2. Validar backup e obter metadata
       const validation = await this.validateBackup(backupPath)
       if (!validation.valid) {
         return { success: false, error: validation.error }
       }
 
-      return { 
-        success: true, 
+      return {
+        success: true,
         filePath: backupPath,
         metadata: validation.metadata
       }
     } catch (error) {
       console.error('Error selecting backup file:', error)
-      return { 
-        success: false, 
-        error: error instanceof Error ? error.message : 'Unknown error' 
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error'
       }
     }
   }
@@ -391,9 +361,9 @@ export class BackupService {
       return await this.restoreFromFile(selection.filePath)
     } catch (error) {
       console.error('Error restoring backup:', error)
-      return { 
-        success: false, 
-        error: error instanceof Error ? error.message : 'Unknown error' 
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error'
       }
     }
   }
@@ -401,7 +371,7 @@ export class BackupService {
   async restoreBackupWithRestart(backupPath?: string): Promise<{ success: boolean; error?: string; willRestart?: boolean }> {
     try {
       let filePath = backupPath
-      
+
       if (!filePath) {
         const selection = await this.selectBackupFile()
         if (!selection.success || !selection.filePath) {
@@ -411,7 +381,7 @@ export class BackupService {
       }
 
       const restoreResult = await this.restoreFromFile(filePath)
-      
+
       if (restoreResult.success) {
         // Schedule app restart after a brief delay
         console.log('Scheduling application restart in 2 seconds...')
@@ -419,9 +389,9 @@ export class BackupService {
           app.relaunch()
           app.exit(0)
         }, 2000)
-        
-        return { 
-          success: true, 
+
+        return {
+          success: true,
           willRestart: true,
           error: undefined
         }
@@ -430,9 +400,9 @@ export class BackupService {
       }
     } catch (error) {
       console.error('Error in restore with restart:', error)
-      return { 
-        success: false, 
-        error: error instanceof Error ? error.message : 'Unknown error' 
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error'
       }
     }
   }
@@ -451,17 +421,17 @@ export class BackupService {
   async restoreFromFileWithProgress(backupPath: string): Promise<{ success: boolean; error?: string; stats?: { filesRestored: number; foldersRestored: number } }> {
     let restoredFiles = 0
     let restoredFolders = 0
-    
+
     try {
       console.log('Starting backup restore process with progress tracking...')
-      
+
       // 1. Validação (0-10%)
       this.emitProgress({
         stage: 'validation',
         message: 'Validando arquivo de backup...',
         progress: 0
       })
-      
+
       const validation = await this.validateBackup(backupPath)
       if (!validation.valid) {
         return { success: false, error: validation.error }
@@ -479,17 +449,17 @@ export class BackupService {
         message: 'Carregando arquivo de backup...',
         progress: 15
       })
-      
+
       const zipContent = readFileSync(backupPath)
       const zip = await JSZip.loadAsync(zipContent)
-      
+
       // 3. Fechar banco de dados (15-20%)
       this.emitProgress({
         stage: 'database',
         message: 'Preparando banco de dados...',
         progress: 20
       })
-      
+
       database.close()
 
       // 4. Restaurar banco de dados (20-30%)
@@ -498,19 +468,19 @@ export class BackupService {
         message: 'Restaurando banco de dados...',
         progress: 25
       })
-      
+
       const dbFile = zip.file('database/mmosinal.db')
-      
+
       if (dbFile) {
         const dbContent = await dbFile.async('nodebuffer')
         const dbPath = this.getDatabasePath()
-        
+
         if (existsSync(dbPath)) {
           require('fs').unlinkSync(dbPath)
         }
-        
+
         writeFileSync(dbPath, dbContent)
-        
+
         this.emitProgress({
           stage: 'database',
           message: 'Banco de dados restaurado',
@@ -527,17 +497,17 @@ export class BackupService {
         message: 'Limpando pastas de música existentes...',
         progress: 35
       })
-      
+
       const musicPath = this.getMusicPath()
       const existingFolders = await this.getAllMusicFolders()
-      
+
       for (let i = 0; i < existingFolders.length; i++) {
         const folder = existingFolders[i]
         const folderPath = join(musicPath, folder)
         if (existsSync(folderPath)) {
           require('fs').rmSync(folderPath, { recursive: true, force: true })
         }
-        
+
         this.emitProgress({
           stage: 'cleanup',
           message: `Limpeza concluída: ${folder}`,
@@ -551,13 +521,13 @@ export class BackupService {
         message: 'Iniciando restauração de músicas...',
         progress: 40
       })
-      
+
       const musicFiles = zip.folder('music')
-      
+
       if (musicFiles) {
         const foldersInBackup = new Set<string>()
         const allFiles: Array<{ path: string; file: any }> = []
-        
+
         // Coletar informações sobre o backup
         for (const relativePath in musicFiles.files) {
           // O relativePath já vem da pasta 'music', então precisamos remover 'music/' do início
@@ -568,7 +538,7 @@ export class BackupService {
               foldersInBackup.add(pathParts[0])
             }
           }
-          
+
           if (!musicFiles.files[relativePath].dir) {
             allFiles.push({
               path: relativePath,
@@ -576,22 +546,22 @@ export class BackupService {
             })
           }
         }
-        
+
         this.emitProgress({
           stage: 'extraction',
           message: `Encontradas ${foldersInBackup.size} pastas com ${allFiles.length} arquivos`,
           progress: 45,
           totalFiles: allFiles.length
         })
-        
+
         // Extrair todos os arquivos com progresso
         for (let i = 0; i < allFiles.length; i++) {
           const { path: relativePath, file: fileObj } = allFiles[i]
-          
+
           const content = await fileObj.async('nodebuffer')
           // O relativePath já vem da pasta 'music', então precisamos remover 'music/' do início
           const cleanPath = relativePath.replace(/^music[\/\\]/, '')
-          
+
           if (cleanPath) {  // Só processa se não está vazio após limpeza
             const fullPath = join(musicPath, cleanPath)
             const dirPath = require('path').dirname(fullPath)
@@ -599,16 +569,16 @@ export class BackupService {
             if (!existsSync(dirPath)) {
               mkdirSync(dirPath, { recursive: true })
             }
-            
+
             writeFileSync(fullPath, content)
             restoredFiles++
-            
+
             // Debug log para primeiras restaurações
             if (restoredFiles <= 3) {
               console.log(`📂 Progress restored file: ${relativePath} -> ${fullPath}`)
             }
           }
-          
+
           // Emitir progresso a cada 5 arquivos ou nos últimos arquivos
           if (i % 5 === 0 || i === allFiles.length - 1) {
             this.emitProgress({
@@ -620,7 +590,7 @@ export class BackupService {
             })
           }
         }
-        
+
         restoredFolders = foldersInBackup.size
       }
 
@@ -630,23 +600,23 @@ export class BackupService {
         message: 'Reinicializando banco de dados...',
         progress: 90
       })
-      
+
       await database.initialize()
-      
+
       // Aguardar e verificar se a conexão está funcionando
       let connectionRetries = 0
       const maxConnectionRetries = 5
-      
+
       while (connectionRetries < maxConnectionRetries) {
         await new Promise(resolve => setTimeout(resolve, 500))
-        
+
         if (database.testConnection()) {
           console.log('✅ Database connection verified (with progress)')
           break
         } else {
           connectionRetries++
           console.warn(`⚠️ Database connection test failed (attempt ${connectionRetries}/${maxConnectionRetries}) - with progress`)
-          
+
           if (connectionRetries < maxConnectionRetries) {
             // Tentar reinicializar novamente
             await database.initialize()
@@ -672,7 +642,7 @@ export class BackupService {
         message: 'Verificando integridade da restauração...',
         progress: 95
       })
-      
+
       const verificationResult = await this.verifyRestoreIntegrity()
       if (!verificationResult.valid) {
         console.warn('Verificação encontrou problemas:', verificationResult.issues)
@@ -686,32 +656,32 @@ export class BackupService {
         filesProcessed: restoredFiles,
         totalFiles: restoredFiles
       })
-      
-      return { 
-        success: true, 
-        stats: { 
-          filesRestored: restoredFiles, 
-          foldersRestored: restoredFolders 
-        } 
+
+      return {
+        success: true,
+        stats: {
+          filesRestored: restoredFiles,
+          foldersRestored: restoredFolders
+        }
       }
-      
+
     } catch (error) {
       console.error('❌ Error during restore:', error)
-      
+
       this.emitProgress({
         stage: 'complete',
         message: `Erro durante a restauração: ${error instanceof Error ? error.message : 'Erro desconhecido'}`,
         progress: 0
       })
-      
+
       try {
         await database.initialize()
       } catch (dbError) {
         console.error('❌ Failed to restore database connection:', dbError)
       }
-      
-      return { 
-        success: false, 
+
+      return {
+        success: false,
         error: error instanceof Error ? error.message : 'Unknown error',
         stats: {
           filesRestored: restoredFiles,
@@ -724,10 +694,10 @@ export class BackupService {
   async restoreFromFile(backupPath: string): Promise<{ success: boolean; error?: string; stats?: { filesRestored: number; foldersRestored: number } }> {
     let restoredFiles = 0
     let restoredFolders = 0
-    
+
     try {
       console.log('Starting backup restore process...')
-      
+
       // 1. Validar o arquivo de backup primeiro
       const validation = await this.validateBackup(backupPath)
       if (!validation.valid) {
@@ -738,7 +708,7 @@ export class BackupService {
       console.log('Loading backup file...')
       const zipContent = readFileSync(backupPath)
       const zip = await JSZip.loadAsync(zipContent)
-      
+
       // 3. Fechar a conexão com o banco de dados para liberar o arquivo
       console.log('Closing database connection...')
       database.close()
@@ -746,16 +716,16 @@ export class BackupService {
       // 4. Restaurar o arquivo do banco de dados
       console.log('Restoring database...')
       const dbFile = zip.file('database/mmosinal.db')
-      
+
       if (dbFile) {
         const dbContent = await dbFile.async('nodebuffer')
         const dbPath = this.getDatabasePath()
-        
+
         // Remove o arquivo antigo se existir
         if (existsSync(dbPath)) {
           require('fs').unlinkSync(dbPath)
         }
-        
+
         writeFileSync(dbPath, dbContent)
         console.log('✅ Database restored successfully')
       } else {
@@ -767,11 +737,11 @@ export class BackupService {
       // 5. Preparar restauração de músicas - limpar todas as pastas existentes
       console.log('Preparing music folders for restore...')
       const musicPath = this.getMusicPath()
-      
+
       // Obter todas as pastas de música existentes (antes da restauração)
       const existingFolders = await this.getAllMusicFolders()
       console.log(`Found ${existingFolders.length} existing music folders to clean`)
-      
+
       // Limpar TODAS as pastas existentes (padrão + customizadas)
       for (const folder of existingFolders) {
         const folderPath = join(musicPath, folder)
@@ -784,15 +754,15 @@ export class BackupService {
       // 6. Restaurar arquivos de música do backup (apenas arquivos que começam com music/)
       console.log('Restoring music files...')
       const allZipFiles = Object.keys(zip.files)
-      const musicFiles = allZipFiles.filter(path => 
-        (path.startsWith('music/') || path.startsWith('music\\')) && 
+      const musicFiles = allZipFiles.filter(path =>
+        (path.startsWith('music/') || path.startsWith('music\\')) &&
         !path.endsWith('/') && !path.endsWith('\\') &&
         !zip.files[path].dir
       )
-      
+
       if (musicFiles.length > 0) {
         const foldersInBackup = new Set<string>()
-        
+
         // Coletar pastas de música
         for (const musicFilePath of musicFiles) {
           const cleanPath = musicFilePath.replace(/^music[\/\\]/, '')
@@ -803,17 +773,17 @@ export class BackupService {
             }
           }
         }
-        
+
         console.log(`Found ${foldersInBackup.size} music folders in backup: ${Array.from(foldersInBackup).join(', ')}`)
-        
+
         // Restaurar apenas arquivos de música
         for (const musicFilePath of musicFiles) {
           const fileObj = zip.files[musicFilePath]
           const content = await fileObj.async('nodebuffer')
-          
+
           // Remover o prefixo 'music/' ou 'music\' do caminho
           const cleanPath = musicFilePath.replace(/^music[\/\\]/, '')
-          
+
           if (cleanPath) {
             const fullPath = join(musicPath, cleanPath)
             const dirPath = require('path').dirname(fullPath)
@@ -822,21 +792,21 @@ export class BackupService {
             if (!existsSync(dirPath)) {
               mkdirSync(dirPath, { recursive: true })
             }
-            
+
             writeFileSync(fullPath, content)
             restoredFiles++
-            
+
             if (restoredFiles % 10 === 0) {
               console.log(`📁 Restored ${restoredFiles} music files...`)
             }
-            
+
             // Debug log para primeiras restaurações
             if (restoredFiles <= 3) {
               console.log(`📂 Restored music file: ${musicFilePath} -> ${fullPath}`)
             }
           }
         }
-        
+
         restoredFolders = foldersInBackup.size
         console.log(`✅ Music restoration complete: ${restoredFiles} files in ${restoredFolders} folders`)
       } else {
@@ -846,21 +816,21 @@ export class BackupService {
       // 7. Reinicializar banco de dados
       console.log('Reinitializing database...')
       await database.initialize()
-      
+
       // Aguardar e verificar se a conexão está funcionando
       let connectionRetries = 0
       const maxConnectionRetries = 5
-      
+
       while (connectionRetries < maxConnectionRetries) {
         await new Promise(resolve => setTimeout(resolve, 500))
-        
+
         if (database.testConnection()) {
           console.log('✅ Database connection verified')
           break
         } else {
           connectionRetries++
           console.warn(`⚠️ Database connection test failed (attempt ${connectionRetries}/${maxConnectionRetries})`)
-          
+
           if (connectionRetries < maxConnectionRetries) {
             // Tentar reinicializar novamente
             await database.initialize()
@@ -894,18 +864,18 @@ export class BackupService {
       }
 
       console.log('🎉 Restore process completed successfully!')
-      
-      return { 
-        success: true, 
-        stats: { 
-          filesRestored: restoredFiles, 
-          foldersRestored: restoredFolders 
-        } 
+
+      return {
+        success: true,
+        stats: {
+          filesRestored: restoredFiles,
+          foldersRestored: restoredFolders
+        }
       }
-      
+
     } catch (error) {
       console.error('❌ Error during restore:', error)
-      
+
       // Tentar reabrir a conexão do banco em caso de erro
       try {
         await database.initialize()
@@ -913,9 +883,9 @@ export class BackupService {
       } catch (dbError) {
         console.error('❌ Failed to restore database connection:', dbError)
       }
-      
-      return { 
-        success: false, 
+
+      return {
+        success: false,
         error: error instanceof Error ? error.message : 'Unknown error',
         stats: {
           filesRestored: restoredFiles,
@@ -928,11 +898,11 @@ export class BackupService {
   private isValidAudioFile(fileName: string, fileContent: Buffer): boolean {
     const allowedExtensions = ['.mp3', '.wav', '.m4a', '.ogg', '.flac']
     const ext = fileName.toLowerCase().substring(fileName.lastIndexOf('.'))
-    
+
     if (!allowedExtensions.includes(ext)) {
       return false
     }
-    
+
     // Check file magic numbers (first few bytes)
     const magicNumbers: Record<string, number[][]> = {
       '.mp3': [[0x49, 0x44, 0x33], [0xFF, 0xFB], [0xFF, 0xF3], [0xFF, 0xF2]], // ID3, MP3 frames
@@ -941,7 +911,7 @@ export class BackupService {
       '.ogg': [[0x4F, 0x67, 0x67, 0x53]], // OggS
       '.flac': [[0x66, 0x4C, 0x61, 0x43]] // fLaC
     }
-    
+
     const expectedMagic = magicNumbers[ext]
     if (expectedMagic) {
       return expectedMagic.some(magic => {
@@ -949,18 +919,18 @@ export class BackupService {
         return magic.every((byte, index) => fileContent[index] === byte)
       })
     }
-    
+
     return false
   }
-  
+
   private isValidSQLiteFile(fileContent: Buffer): boolean {
     // SQLite file magic number: "SQLite format 3\000"
     const sqliteMagic = [0x53, 0x51, 0x4C, 0x69, 0x74, 0x65, 0x20, 0x66, 0x6F, 0x72, 0x6D, 0x61, 0x74, 0x20, 0x33, 0x00]
-    
+
     if (fileContent.length < sqliteMagic.length) {
       return false
     }
-    
+
     return sqliteMagic.every((byte, index) => fileContent[index] === byte)
   }
 
@@ -969,7 +939,7 @@ export class BackupService {
       console.log('🔍 Validating backup file:', filePath)
       const zipContent = readFileSync(filePath)
       console.log('📦 ZIP file loaded, size:', zipContent.length, 'bytes')
-      
+
       const zip = await JSZip.loadAsync(zipContent)
       console.log('📋 ZIP contents:', Object.keys(zip.files))
 
@@ -988,7 +958,7 @@ export class BackupService {
       // Verificações básicas de estrutura
       const dbFile = zip.file('database/mmosinal.db')
       const hasSettings = zip.file('settings/app-settings.json') !== null
-      
+
       console.log('🔍 Structure check:')
       console.log('  - Database file:', dbFile ? '✅ Found' : '❌ Missing')
       console.log('  - Settings file:', hasSettings ? '✅ Found' : '❌ Missing')
@@ -1005,7 +975,7 @@ export class BackupService {
       console.log('🔍 Validating database file...')
       const dbContent = await dbFile.async('nodebuffer')
       console.log('📊 Database file size:', dbContent.length, 'bytes')
-      
+
       if (!this.isValidSQLiteFile(dbContent)) {
         console.log('❌ Database validation failed - not a valid SQLite file')
         return { valid: false, error: 'Arquivo de banco de dados inválido ou corrompido' }
@@ -1015,22 +985,22 @@ export class BackupService {
       // Validação de segurança: verificar apenas arquivos de música na pasta music/
       const allFiles = Object.keys(zip.files)
       const musicFiles = allFiles.filter(path => path.startsWith('music/') && !path.endsWith('/'))
-      
+
       if (musicFiles.length > 0) {
         const suspiciousFiles: string[] = []
-        
+
         for (const musicFilePath of musicFiles) {
           const fileObj = zip.files[musicFilePath]
-          
+
           if (!fileObj.dir) {
             const fileName = musicFilePath.split('/').pop() || ''
             const fileContent = await fileObj.async('nodebuffer')
-            
+
             // Verificar se é um arquivo de áudio válido
             if (!this.isValidAudioFile(fileName, fileContent)) {
               suspiciousFiles.push(`${fileName} (não é arquivo de áudio válido)`)
             }
-            
+
             // Verificar nomes suspeitos (executáveis)
             const suspiciousNames = ['.exe', '.bat', '.cmd', '.ps1', '.sh', '.scr', '.com', '.pif']
             if (suspiciousNames.some(ext => fileName.toLowerCase().includes(ext))) {
@@ -1038,11 +1008,11 @@ export class BackupService {
             }
           }
         }
-        
+
         if (suspiciousFiles.length > 0) {
-          return { 
-            valid: false, 
-            error: `Arquivos suspeitos encontrados no backup: ${suspiciousFiles.slice(0, 5).join(', ')}${suspiciousFiles.length > 5 ? ` e mais ${suspiciousFiles.length - 5} outros` : ''}` 
+          return {
+            valid: false,
+            error: `Arquivos suspeitos encontrados no backup: ${suspiciousFiles.slice(0, 5).join(', ')}${suspiciousFiles.length > 5 ? ` e mais ${suspiciousFiles.length - 5} outros` : ''}`
           }
         }
       }
@@ -1055,7 +1025,7 @@ export class BackupService {
         'settings/app-settings.json',
         'logs/execution.log'
       ]
-      
+
       const suspiciousPaths = allPaths.filter(path => {
         // Ignorar arquivos legítimos do backup
         if (legitimatePaths.includes(path)) return false
@@ -1063,7 +1033,7 @@ export class BackupService {
         if (path.startsWith('music/') || path.startsWith('music\\')) return false
         // Ignorar diretórios vazios
         if (path.endsWith('/') || path.endsWith('\\')) return false
-        
+
         // Verificar caminhos perigosos
         return (
           path.includes('..') || // Path traversal
@@ -1074,12 +1044,12 @@ export class BackupService {
           path.toLowerCase().includes('program')
         )
       })
-      
+
       if (suspiciousPaths.length > 0) {
         console.log('❌ Suspicious paths found:', suspiciousPaths.slice(0, 5))
-        return { 
-          valid: false, 
-          error: `Caminhos suspeitos encontrados no backup: ${suspiciousPaths.slice(0, 3).join(', ')}` 
+        return {
+          valid: false,
+          error: `Caminhos suspeitos encontrados no backup: ${suspiciousPaths.slice(0, 3).join(', ')}`
         }
       }
 
@@ -1087,9 +1057,9 @@ export class BackupService {
       return { valid: true, metadata }
     } catch (error) {
       console.error('❌ Backup validation error:', error)
-      return { 
-        valid: false, 
-        error: error instanceof Error ? error.message : 'Erro ao validar backup' 
+      return {
+        valid: false,
+        error: error instanceof Error ? error.message : 'Erro ao validar backup'
       }
     }
   }
@@ -1108,7 +1078,7 @@ export class BackupService {
         .sort((a, b) => b.stats.mtime.getTime() - a.stats.mtime.getTime()) // Mais recente primeiro
 
       const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-      
+
       for (const file of backupFiles) {
         if (file.stats.mtime < sevenDaysAgo) {
           try {
@@ -1134,7 +1104,7 @@ export class BackupService {
     try {
       const backupPath = this.getBackupPath()
       const files = readdirSync(backupPath)
-      
+
       return files
         .filter(file => file.endsWith('.mmosinal'))
         .map(file => {
@@ -1157,21 +1127,21 @@ export class BackupService {
 
   startAutoBackup(): void {
     this.stopAutoBackup() // Para qualquer timer existente
-    
+
     try {
       const autoBackupEnabled = database.getSetting('auto_backup_enabled')
       const backupInterval = parseInt(database.getSetting('auto_backup_interval') || '24') // horas
-      
+
       if (autoBackupEnabled !== '1') return
-      
+
       const intervalMs = backupInterval * 60 * 60 * 1000 // Converter para milissegundos
-      
+
       this.autoBackupTimer = setInterval(async () => {
         console.log('Running automatic backup...')
         await this.createAutoBackup()
         await this.cleanupOldBackups()
       }, intervalMs)
-      
+
       console.log(`Auto backup started with ${backupInterval}h interval`)
       loggingService.info(`Auto backup started with ${backupInterval}h interval`, 'BACKUP_SERVICE')
     } catch (error: any) {

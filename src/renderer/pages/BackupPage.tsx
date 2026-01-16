@@ -8,9 +8,7 @@ import { Badge } from '../components/ui/badge'
 import { ScrollArea } from '../components/ui/scroll-area'
 import { BackupConfirmDialog } from '../components/BackupConfirmDialog'
 import { BackupRestoreDialog } from '../components/BackupRestoreDialog'
-import { CloudBackupManager } from '../components/CloudBackupManager'
 import { useToast } from '../hooks/useToast'
-import { LicenseStatus } from '../../shared/types'
 
 interface BackupPageProps {
   onNavigateBack: () => void
@@ -40,7 +38,6 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
   const [backupInterval, setBackupInterval] = React.useState('24')
   const [backupList, setBackupList] = React.useState<BackupItem[]>([])
   const [loading, setLoading] = React.useState(false)
-  const [licenseStatus, setLicenseStatus] = React.useState<LicenseStatus | null>(null)
   const [confirmDialog, setConfirmDialog] = React.useState<{
     open: boolean
     type: 'restore' | 'delete' | 'cleanup'
@@ -53,7 +50,7 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
     type: 'restore',
     title: '',
     message: '',
-    onConfirm: () => {}
+    onConfirm: () => { }
   })
   const [restoreDialog, setRestoreDialog] = React.useState<{
     open: boolean
@@ -68,19 +65,7 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
   React.useEffect(() => {
     loadSettings()
     loadBackupList()
-    loadLicenseStatus()
   }, [])
-
-  const loadLicenseStatus = async () => {
-    try {
-      if (window.electronAPI?.license) {
-        const status = await window.electronAPI.license.getStatus()
-        setLicenseStatus(status)
-      }
-    } catch (error) {
-      console.error('Error loading license status:', error)
-    }
-  }
 
   const loadSettings = async () => {
     if (!window.electronAPI?.database) return
@@ -88,7 +73,7 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
     try {
       const enabled = await window.electronAPI.database.getSetting('auto_backup_enabled')
       const interval = await window.electronAPI.database.getSetting('auto_backup_interval')
-      
+
       setAutoBackupEnabled(enabled === '1')
       setBackupInterval(interval || '24')
     } catch (error) {
@@ -113,7 +98,7 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
     try {
       await window.electronAPI.database.setSetting('auto_backup_enabled', autoBackupEnabled ? '1' : '0')
       await window.electronAPI.database.setSetting('auto_backup_interval', backupInterval)
-      
+
       if (autoBackupEnabled) {
         await window.electronAPI.backup.startAuto()
       } else {
@@ -226,7 +211,7 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
       detail: 'Esta ação não pode ser desfeita.',
       onConfirm: async () => {
         if (!window.electronAPI?.backup) return
-        
+
         try {
           await window.electronAPI.backup.delete(filePath)
           loadBackupList()
@@ -326,7 +311,7 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
       detail: 'Esta operação não pode ser desfeita.',
       onConfirm: async () => {
         if (!window.electronAPI?.backup) return
-        
+
         try {
           await window.electronAPI.backup.cleanupOld()
           loadBackupList()
@@ -375,7 +360,7 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
           <h1 className="text-3xl font-bold text-primary">Backup e Restauração</h1>
           <p className="text-muted-foreground mt-2">Gerencie backups do sistema e configure backup automático</p>
         </header>
-        
+
         <main className="space-y-6">
           {/* Quick Actions */}
           <Card>
@@ -387,7 +372,7 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
             </CardHeader>
             <CardContent>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <Button 
+                <Button
                   className="h-16 flex flex-col gap-2"
                   onClick={handleCreateBackup}
                   disabled={loading}
@@ -395,7 +380,7 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
                   <Download className="h-5 w-5" />
                   <span>Criar Backup Manual</span>
                 </Button>
-                <Button 
+                <Button
                   variant="outline"
                   className="h-16 flex flex-col gap-2"
                   onClick={handleCreateAutoBackup}
@@ -404,7 +389,7 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
                   <RefreshCw className="h-5 w-5" />
                   <span>Backup Automático Agora</span>
                 </Button>
-                <Button 
+                <Button
                   variant="outline"
                   className="h-16 flex flex-col gap-2"
                   onClick={async () => {
@@ -469,7 +454,7 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
                   }}
                 />
               </div>
-              
+
               {autoBackupEnabled && (
                 <div className="flex items-center justify-between">
                   <div className="space-y-1">
@@ -603,11 +588,6 @@ function BackupPage({ onNavigateBack }: BackupPageProps) {
               </ScrollArea>
             </CardContent>
           </Card>
-
-          {/* Cloud Backup Manager */}
-          <CloudBackupManager 
-            isLicensed={licenseStatus?.licensed || licenseStatus?.isTrialActive || false}
-          />
         </main>
 
         <BackupConfirmDialog
